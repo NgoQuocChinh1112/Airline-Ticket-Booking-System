@@ -2,101 +2,156 @@
 <html lang="vi">
 <head>
     <meta charset="UTF-8">
-    <title>Kết quả thanh toán</title>
-    <style>
-        body {
-            margin: 0;
-            min-height: 100vh;
-            display: grid;
-            place-items: center;
-            background: #0f172a;
-            color: #f8fafc;
-            font-family: Arial, sans-serif;
-        }
-
-        main {
-            width: min(440px, calc(100% - 32px));
-            padding: 32px;
-            border: 1px solid #334155;
-            border-radius: 12px;
-            background: #1e293b;
-            text-align: center;
-        }
-
-        a {
-            display: inline-block;
-            margin-top: 20px;
-            padding: 10px 16px;
-            border-radius: 6px;
-            background: #2563eb;
-            color: white;
-            text-decoration: none;
-        }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kết Quả Thanh Toán — SkyBooking</title>
+    <link rel="stylesheet" href="/css/style.css">
 </head>
 <body>
-<main>
-    <h1 id="title">Đang kiểm tra thanh toán…</h1>
-    <p id="message">Vui lòng chờ hệ thống xác nhận vé.</p>
-    <a href="/">Quay về SkyBooking</a>
-</main>
+
+<nav class="navbar">
+    <div class="brand" onclick="window.location.href='/'">
+        <div class="brand-mark">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>
+        </div>
+        <div class="brand-text">Sky<span>Booking</span></div>
+    </div>
+    <a href="/" class="btn btn-secondary btn-sm" style="text-decoration:none;">Về Trang Chủ</a>
+</nav>
+
+<div class="container" style="display:grid; place-items:center; padding-top:48px;">
+    <div class="card" style="width:100%; max-width:540px; text-align:center; padding:36px 32px;">
+        <div id="statusBadgeIcon" style="width:68px; height:68px; border-radius:50%; margin:0 auto 18px; display:grid; place-items:center; background:var(--primary-light); color:var(--primary);">
+            <svg class="icon icon-lg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        </div>
+
+        <h1 id="resultTitle" style="margin:0 0 8px; font-size:22px; font-weight:800; color:var(--navy-900);">
+            Đang xác thực giao dịch thanh toán...
+        </h1>
+        <p id="resultSubtitle" style="margin:0 0 24px; font-size:14px; color:var(--text-secondary); line-height:1.6;">
+            Hệ thống đang đồng bộ kết quả từ cổng thanh toán VNPAY. Vui lòng không đóng trình duyệt.
+        </p>
+
+        <div style="background:var(--surface-subtle); border:1px solid var(--border); border-radius:var(--radius-md); padding:18px; text-align:left; margin-bottom:24px;">
+            <div class="invoice-row" style="color:var(--text-secondary);">
+                <span>Mã giao dịch thanh toán</span>
+                <b class="mono" style="color:var(--navy-900);" id="resPaymentCode">—</b>
+            </div>
+            <div class="invoice-row" style="color:var(--text-secondary);">
+                <span>Trạng thái thanh toán</span>
+                <span id="resPaymentStatus"><span class="pill pill-PENDING">ĐANG KIỂM TRA</span></span>
+            </div>
+            <div class="invoice-row" style="color:var(--text-secondary); margin-bottom:0;">
+                <span>Trạng thái hồ sơ vé</span>
+                <span id="resBookingStatus"><span class="pill pill-PENDING">CHỜ XÁC NHẬN</span></span>
+            </div>
+        </div>
+
+        <div style="display:flex; gap:12px; justify-content:center; flex-wrap:wrap;">
+            <a href="/#my-bookings" class="btn btn-primary" style="text-decoration:none;">
+                Xem Vé Của Tôi &amp; In Boarding Pass
+            </a>
+            <a href="/" class="btn btn-secondary" style="text-decoration:none;">
+                Đặt Chuyến Bay Khác
+            </a>
+        </div>
+    </div>
+</div>
 
 <script>
-    const parameters = new URLSearchParams(window.location.search);
-    const paymentCode = parameters.get("vnp_TxnRef");
-    const vnpaySucceeded =
-        parameters.get("vnp_ResponseCode") === "00" &&
-        parameters.get("vnp_TransactionStatus") === "00";
+    const params = new URLSearchParams(window.location.search);
+    const paymentCode = params.get('vnp_TxnRef') || params.get('paymentCode') || '';
+    const vnpResponseCode = params.get('vnp_ResponseCode');
 
-    const title = document.getElementById("title");
-    const message = document.getElementById("message");
+    document.getElementById('resPaymentCode').textContent = paymentCode || 'Không xác định';
 
-    if (!vnpaySucceeded) {
-        title.textContent = "Thanh toán chưa thành công";
-        message.textContent = "Bạn có thể quay lại SkyBooking để thử lại.";
-    } else if (!paymentCode) {
-        title.textContent = "Không tìm thấy mã giao dịch";
-        message.textContent = "Vui lòng liên hệ bộ phận hỗ trợ.";
-    } else {
-        title.textContent = "Đang xác nhận vé...";
-        message.textContent = "Hệ thống đang nhận kết quả từ VNPay.";
+    function renderResultState(type, title, subtitle, payStatus, bookingStatus) {
+        const iconBox = document.getElementById('statusBadgeIcon');
+        if (type === 'success') {
+            iconBox.style.background = 'var(--success-bg)';
+            iconBox.style.color = 'var(--success)';
+            iconBox.innerHTML = '<svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>';
+        } else if (type === 'error') {
+            iconBox.style.background = 'var(--danger-bg)';
+            iconBox.style.color = 'var(--danger)';
+            iconBox.innerHTML = '<svg class="icon icon-lg" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
+        }
 
-        checkPaymentStatus();
+        document.getElementById('resultTitle').textContent = title;
+        document.getElementById('resultSubtitle').textContent = subtitle;
+        document.getElementById('resPaymentStatus').innerHTML = `<span class="pill pill-${payStatus}">${payStatus}</span>`;
+        document.getElementById('resBookingStatus').innerHTML = `<span class="pill pill-${bookingStatus}">${bookingStatus}</span>`;
     }
 
-    async function checkPaymentStatus() {
-        try {
-            const response = await fetch(
-                `/payments/vnpay/status/${encodeURIComponent(paymentCode)}`
+    async function pollPaymentStatus(attempt = 0) {
+        if (!paymentCode) {
+            renderResultState(
+                'error',
+                'Thiếu thông tin mã giao dịch',
+                'Đường dẫn phản hồi không chứa mã giao dịch hợp lệ.',
+                'FAILED',
+                'PENDING'
             );
+            return;
+        }
 
-            if (!response.ok) {
-                throw new Error("Không thể kiểm tra trạng thái giao dịch");
-            }
+        try {
+            const res = await fetch(`/payments/vnpay/status/${encodeURIComponent(paymentCode)}`);
+            if (!res.ok) throw new Error('Không truy vấn được trạng thái giao dịch');
+            const data = await res.json();
 
-            const payment = await response.json();
+            const payStatus = data.paymentStatus || 'PENDING';
+            const bookStatus = data.bookingStatus || 'PENDING';
 
-            if (
-                payment.status === "PAID" &&
-                payment.bookingStatus === "CONFIRMED"
-            ) {
-                title.textContent = "Thanh toán thành công";
-                message.textContent =
-                    "Vé của bạn đã được xác nhận. Mã giao dịch: " +
-                    payment.paymentCode;
+            if (payStatus === 'PAID' && bookStatus === 'CONFIRMED') {
+                renderResultState(
+                    'success',
+                    'Thanh toán thành công & Đã xuất vé điện tử!',
+                    'Hồ sơ đặt chỗ của bạn đã được xác nhận. Bạn có thể xem và in thẻ lên máy bay ngay bây giờ.',
+                    payStatus,
+                    bookStatus
+                );
                 return;
             }
 
-            title.textContent = "Đang chờ VNPay xác nhận...";
-            message.textContent =
-                "Giao dịch đang ở trạng thái " + payment.status + ".";
+            if (payStatus === 'REFUND_REQUIRED') {
+                renderResultState(
+                    'error',
+                    'Ghế đã hết thời gian giữ chỗ sau khi thanh toán',
+                    'Giao dịch đã được ghi nhận nhưng ghế vừa được hành khách khác đặt. Hệ thống đã chuyển đơn sang diện ưu tiên hoàn tiền.',
+                    payStatus,
+                    bookStatus
+                );
+                return;
+            }
 
-            setTimeout(checkPaymentStatus, 1500);
-        } catch (error) {
-            title.textContent = "Không thể kiểm tra giao dịch";
-            message.textContent = error.message;
+            if (payStatus === 'FAILED' || (vnpResponseCode && vnpResponseCode !== '00')) {
+                renderResultState(
+                    'error',
+                    'Giao dịch thanh toán không thành công',
+                    'Thanh toán bị hủy hoặc từ chối từ cổng thanh toán. Bạn có thể quay lại đặt lại chỗ.',
+                    'FAILED',
+                    bookStatus
+                );
+                return;
+            }
+
+            if (attempt < 8) {
+                setTimeout(() => pollPaymentStatus(attempt + 1), 1500);
+            } else {
+                renderResultState(
+                    'success',
+                    'Đã ghi nhận phản hồi từ cổng thanh toán',
+                    'Nếu IPN đang xử lý chậm trên môi trường local, vui lòng kiểm tra lại trong mục Vé Của Tôi.',
+                    payStatus,
+                    bookStatus
+                );
+            }
+        } catch (err) {
+            renderResultState('error', 'Lỗi xác thực giao dịch', err.message, 'FAILED', 'PENDING');
         }
     }
+
+    pollPaymentStatus();
 </script>
 </body>
 </html>

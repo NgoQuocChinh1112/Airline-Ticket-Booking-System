@@ -3,560 +3,589 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SkyBooking - Hệ Thống Đặt Vé Máy Bay</title>
-    <style>
-        :root {
-            --bg: #0f172a;
-            --card-bg: #1e293b;
-            --border: #334155;
-            --accent: #3b82f6;
-            --accent-hover: #2563eb;
-            --text: #f8fafc;
-            --muted: #94a3b8;
-            --success: #10b981;
-            --danger: #ef4444;
-            --held: #f59e0b;
-            --business: #8b5cf6;
-        }
-
-        * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
-        body { margin: 0; background-color: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
-
-        /* Navbar */
-        header { background: var(--card-bg); border-bottom: 1px solid var(--border); padding: 12px 24px; display: flex; justify-content: space-between; align-items: center; }
-        .logo { font-size: 18px; font-weight: 700; color: #fff; display: flex; align-items: center; gap: 8px; }
-        .api-config { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
-        .api-config input { padding: 4px 8px; background: #0f172a; border: 1px solid var(--border); border-radius: 4px; color: #fff; width: 180px; }
-
-        .container { max-width: 900px; margin: 30px auto; width: 100%; padding: 0 16px; flex: 1; }
-
-        /* Auth Pages (Center Form) */
-        .auth-container { max-width: 400px; margin: 50px auto; background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 28px; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3); }
-        .auth-title { font-size: 20px; font-weight: 600; text-align: center; margin-top: 0; margin-bottom: 20px; }
-        .form-group { margin-bottom: 16px; }
-        label { display: block; font-size: 12px; font-weight: 500; color: var(--muted); margin-bottom: 6px; }
-        input, select { width: 100%; padding: 10px 12px; background: #0f172a; border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 14px; outline: none; }
-        input:focus, select:focus { border-color: var(--accent); }
-
-        button { width: 100%; padding: 10px 16px; background: var(--accent); color: white; border: none; border-radius: 6px; font-weight: 600; font-size: 14px; cursor: pointer; transition: all 0.2s; }
-        button:hover { background: var(--accent-hover); }
-        button.secondary { background: #334155; color: var(--text); width: auto; }
-        button.danger { background: var(--danger); width: auto; }
-        .auth-switch { text-align: center; font-size: 13px; color: var(--muted); margin-top: 16px; }
-        .auth-switch a { color: var(--accent); text-decoration: none; font-weight: 600; cursor: pointer; }
-
-        /* User Header Bar */
-        .user-bar { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
-        .user-info { font-size: 14px; font-weight: 500; }
-
-        /* Cards & Panels */
-        .card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-bottom: 20px; }
-        .card-title { font-size: 16px; font-weight: 600; margin-top: 0; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; }
-
-        .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
-        .flight-item { background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
-        .flight-item:hover { border-color: var(--accent); }
-        .flight-price { color: var(--success); font-size: 18px; font-weight: 700; text-align: right; }
-
-        /* Seat Grid */
-        .seat-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin: 16px 0; }
-        .seat { padding: 8px 4px; text-align: center; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; background: #0f172a; border: 1px solid var(--border); display: flex; flex-direction: column; gap: 2px; align-items: center; }
-        .seat.available { color: var(--success); border-color: rgba(16, 185, 129, 0.4); }
-        .seat.available.business { border-color: var(--business); color: var(--business); }
-        .seat.available:hover { background: var(--success); color: white; }
-        .seat.available.business:hover { background: var(--business); color: white; }
-        .seat.held { background: rgba(245, 158, 11, 0.2); color: var(--held); cursor: not-allowed; }
-        .seat.booked { background: #334155; color: var(--muted); cursor: not-allowed; }
-        .seat.selected { background: var(--accent) !important; color: white !important; border-color: var(--accent) !important; }
-
-        .badge { padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: bold; text-transform: uppercase; }
-        .badge-business { background: rgba(139, 92, 246, 0.2); color: var(--business); border: 1px solid var(--business); }
-        .badge-economy { background: rgba(59, 130, 246, 0.2); color: var(--accent); border: 1px solid var(--accent); }
-
-        .toast { padding: 10px; border-radius: 6px; font-size: 13px; margin-top: 12px; display: none; }
-        .toast.success { display: block; background: rgba(16, 185, 129, 0.15); border: 1px solid var(--success); color: var(--success); }
-        .toast.error { display: block; background: rgba(239, 68, 68, 0.15); border: 1px solid var(--danger); color: var(--danger); }
-
-        .hidden { display: none !important; }
-        .passenger-row { display: flex; gap: 8px; margin-top: 8px; }
-
-        /* Ancillary Services list */
-        .ancillary-item { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; background: #0f172a; border: 1px solid var(--border); border-radius: 6px; margin-top: 8px; font-size: 13px; }
-        .ancillary-item input { width: 60px; text-align: center; padding: 4px; }
-    </style>
+    <title>SkyBooking — Hệ Thống Đặt Vé Máy Bay Trực Tuyến</title>
+    <link rel="stylesheet" href="/css/style.css">
 </head>
 <body>
 
-<header>
-    <div class="logo">✈️ SkyBooking</div>
-    <div class="api-config">
-        <span>Backend API:</span>
-        <input id="apiUrl" value="http://localhost:3000">
-    </div>
-</header>
+<div id="toastContainer" class="toast-container"></div>
 
-<div class="container">
-
-    <!-- PAGE 1: LOGIN -->
-    <div id="loginPage" class="auth-container">
-        <h2 class="auth-title">Đăng Nhập</h2>
-        <div class="form-group">
-            <label>Email</label>
-            <input id="loginEmail" value="test@example.com">
+<!-- ==================== NAVBAR ==================== -->
+<nav class="navbar">
+    <div class="brand" onclick="switchTab('bookingTab')">
+        <div class="brand-mark">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>
         </div>
-        <div class="form-group">
-            <label>Mật khẩu</label>
-            <input id="loginPassword" type="password" value="123456">
-        </div>
-        <button onclick="login()">Đăng Nhập</button>
-        <div id="loginMsg" class="toast"></div>
-        <div class="auth-switch">
-            Chưa có tài khoản? <a onclick="showPage('registerPage')">Đăng ký ngay</a>
-        </div>
+        <div class="brand-text">Sky<span>Booking</span></div>
     </div>
 
-    <!-- PAGE 2: REGISTER -->
-    <div id="registerPage" class="auth-container hidden">
-        <h2 class="auth-title">Đăng Ký Tài Khoản</h2>
-        <div class="form-group">
-            <label>Họ và tên</label>
-            <input id="regFullName" value="Nguyen Van A">
-        </div>
-        <div class="form-group">
-            <label>Email</label>
-            <input id="regEmail" value="test@example.com">
-        </div>
-        <div class="form-group">
-            <label>Mật khẩu</label>
-            <input id="regPassword" type="password" value="123456">
-        </div>
-        <button onclick="register()">Tạo Tài Khoản</button>
-        <div id="regMsg" class="toast"></div>
-        <div class="auth-switch">
-            Đã có tài khoản? <a onclick="showPage('loginPage')">Đăng nhập</a>
-        </div>
+    <div class="nav-links">
+        <button type="button" class="nav-btn active" id="nav-bookingTab" onclick="switchTab('bookingTab')">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>
+            Đặt Vé Máy Bay
+        </button>
+        <button type="button" class="nav-btn" id="nav-lookupTab" onclick="switchTab('lookupTab')">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            Tra Cứu Mã PNR
+        </button>
+        <button type="button" class="nav-btn hidden" id="nav-myBookingsTab" onclick="switchTab('myBookingsTab')">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/></svg>
+            Vé Của Tôi
+        </button>
+        <button type="button" class="nav-btn admin-tab hidden" id="nav-adminTab" onclick="switchTab('adminTab')">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            Cổng Quản Trị
+        </button>
     </div>
 
-    <!-- PAGE 3: MAIN APP (Flight Search & Booking) -->
-    <div id="mainPage" class="hidden">
-        <div class="user-bar">
-            <div class="user-info">Xin chào, <span id="userEmailDisplay" style="color: var(--accent);"></span> 👋</div>
-            <button class="secondary" style="padding: 6px 12px; font-size: 12px;" onclick="logout()">Đăng xuất</button>
-        </div>
+    <div id="authArea"></div>
+</nav>
 
-        <!-- Search Panel -->
-        <div class="card">
-            <div class="card-title">1. Tìm Kiếm Chuyến Bay</div>
-            <div class="grid-3">
-                <div>
-                    <label>Sân bay đi</label>
-                    <select id="source">
-                        <option value="HAN" selected>HAN - Hà Nội</option>
-                        <option value="SGN">SGN - TP.HCM</option>
-                        <option value="DAD">DAD - Đà Nẵng</option>
-                    </select>
+<!-- ==================== TAB 1: ĐẶT VÉ MÁY BAY ==================== -->
+<div id="bookingTab">
+    <section class="hero-banner">
+        <div class="hero-inner">
+            <div class="hero-eyebrow">HỆ THỐNG ĐẶT CHỖ HÀNG KHÔNG TRỰC TUYẾN 24/7</div>
+            <h1>Khám phá hành trình mới cùng SkyBooking</h1>
+            <p>Định giá vé theo thời gian thực • Khóa giữ chỗ tự động 15 phút • Xuất thẻ lên máy bay điện tử chuẩn QR</p>
+        </div>
+    </section>
+
+    <div class="container">
+        <!-- WIDGET TÌM KIẾM -->
+        <div class="search-widget">
+            <div class="search-grid">
+                <div class="field-group">
+                    <label>Điểm khởi hành</label>
+                    <select id="source"></select>
                 </div>
-                <div>
-                    <label>Sân bay đến</label>
-                    <select id="dest">
-                        <option value="SGN" selected>SGN - TP.HCM</option>
-                        <option value="HAN">HAN - Hà Nội</option>
-                        <option value="DAD">DAD - Đà Nẵng</option>
-                    </select>
+
+                <button type="button" class="swap-btn" title="Đổi chiều bay" onclick="swapAirports()">
+                    <svg class="icon" viewBox="0 0 24 24"><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></svg>
+                </button>
+
+                <div class="field-group">
+                    <label>Điểm đến</label>
+                    <select id="dest"></select>
                 </div>
-                <div>
-                    <label>Ngày đi</label>
+
+                <div class="field-group">
+                    <label>Ngày khởi hành</label>
                     <input id="date" type="date">
                 </div>
-            </div>
-            <button style="margin-top: 14px;" onclick="searchFlights()">Tìm Chuyến Bay</button>
-            <div id="searchMsg" class="toast"></div>
-            <div id="flightList" style="margin-top: 14px;"></div>
-        </div>
 
-        <!-- Seat Panel -->
-        <div class="card hidden" id="seatPanel">
-            <div class="card-title">2. Chọn Ghế — Chuyến <span id="selectedFlightNumber" style="color:var(--accent)"></span></div>
-            <div id="seatGrid" class="seat-grid"></div>
-            <div style="font-size: 12px; color: var(--muted); margin-bottom: 12px; display: flex; gap: 12px; flex-wrap: wrap;">
-                <span><span style="color:var(--success)">■</span> Trống (Economy)</span>
-                <span><span style="color:var(--business)">■</span> Trống (Business)</span>
-                <span><span style="color:var(--held)">■</span> Đang giữ</span>
-                <span><span style="color:var(--muted)">■</span> Đã đặt</span>
-                <span><span style="color:var(--accent)">■</span> Đang chọn</span>
+                <div class="field-group">
+                    <label>Ưu tiên hiển thị</label>
+                    <select id="sortBy">
+                        <option value="">Giờ bay sớm nhất</option>
+                        <option value="price">Giá vé thấp nhất</option>
+                    </select>
+                </div>
             </div>
 
-            <!-- Ancillaries Section (Dịch vụ đi kèm) -->
-            <div id="ancillariesSection" style="margin-top: 16px;">
-                <label style="font-size: 13px; font-weight: 600; color: var(--text);">Dịch vụ đi kèm (Hành lý, suất ăn...):</label>
-            </div>
-
-            <!-- Passenger Forms -->
-            <div id="passengerForm" style="margin-top: 16px;"></div>
-
-            <!-- Total Price Summary -->
-            <div style="margin-top: 16px; font-size: 15px; font-weight: 600; color: var(--success);">
-                Tổng tiền dự kiến: <span id="totalEstimatedPrice">0</span> đ
-            </div>
-
-            <button style="margin-top: 14px;" onclick="createBooking()">Tạo Booking</button>
-            <div id="bookingMsg" class="toast"></div>
-        </div>
-
-        <!-- Payment Panel -->
-        <div class="card hidden" id="confirmPanel">
-            <div class="card-title">3. Thanh Toán</div>
-
-            <p>
-                Mã giao dịch:
-                <code id="paymentCodeText" style="color: #a5b4fc;"></code>
-            </p>
-
-            <p>
-                Tổng tiền:
-                <strong id="paymentAmountText" style="color: var(--success);"></strong>
-            </p>
-
-            <p id="paymentStatusText" style="color: var(--muted);">
-                Giao dịch đang chờ thanh toán.
-            </p>
-
-            <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-                <button style="width: auto;" onclick="goToVnPay()">
-                    💳 Thanh toán qua VNPAY
-                </button>
-
-                <button class="secondary" onclick="completeSandboxPayment()">
-                    ✅ Giả lập thanh toán thành công
-                </button>
-
-                <button class="danger" onclick="cancelBooking()">
-                    ❌ Hủy Booking
+            <div class="quick-dates-bar">
+                <div class="date-chips" id="quickDateChips"></div>
+                <button type="button" id="searchFlightsBtn" class="btn btn-primary" onclick="searchFlights(this)">
+                    <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                    Tìm Chuyến Bay
                 </button>
             </div>
-
-            <div id="confirmMsg" class="toast"></div>
         </div>
 
+        <!-- THANH TIẾN TRÌNH 4 BƯỚC -->
+        <div class="stepper">
+            <div class="step-item active" id="step-1">
+                <span class="step-num">1</span>
+                <span>Chọn chuyến bay</span>
+            </div>
+            <div class="step-item" id="step-2">
+                <span class="step-num">2</span>
+                <span>Chọn ghế ngồi</span>
+            </div>
+            <div class="step-item" id="step-3">
+                <span class="step-num">3</span>
+                <span>Hành khách &amp; Dịch vụ</span>
+            </div>
+            <div class="step-item" id="step-4">
+                <span class="step-num">4</span>
+                <span>Thanh toán &amp; Xuất vé</span>
+            </div>
+        </div>
+
+        <!-- KẾT QUẢ CHUYẾN BAY & BỘ LỌC -->
+        <div id="flightResultsSection" class="hidden">
+            <div class="filter-toolbar">
+                <div class="filter-pills" id="airlineFilters"></div>
+                <div class="filter-pills">
+                    <button type="button" class="filter-pill active" data-timeslot="ALL" onclick="setTimeFilter('ALL')">Mọi khung giờ</button>
+                    <button type="button" class="filter-pill" data-timeslot="MORNING" onclick="setTimeFilter('MORNING')">Sáng (00–12h)</button>
+                    <button type="button" class="filter-pill" data-timeslot="AFTERNOON" onclick="setTimeFilter('AFTERNOON')">Chiều (12–18h)</button>
+                    <button type="button" class="filter-pill" data-timeslot="EVENING" onclick="setTimeFilter('EVENING')">Tối (18–24h)</button>
+                </div>
+            </div>
+            <div id="flightResultCount" style="font-size:13px; font-weight:700; color:var(--muted); margin-bottom:12px;"></div>
+            <div id="flightList"></div>
+        </div>
+
+        <!-- CHỌN GHẾ, HÀNH KHÁCH & DỊCH VỤ -->
+        <div id="seatAndCheckoutSection" class="card hidden">
+            <div class="card-header">
+                <h2 class="card-title">
+                    <svg class="icon" viewBox="0 0 24 24"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>
+                    Sơ Đồ Ghế &amp; Dịch Vụ — <span id="selectedFlightHeader" style="color:var(--primary)"></span>
+                </h2>
+                <span style="font-size:12.5px; color:var(--muted); font-weight:600;">Rê chuột hoặc chạm vào ghế để xem quyền lợi vé</span>
+            </div>
+
+            <div id="holdCountdownBanner" class="countdown-banner hidden">
+                <span style="display:inline-flex; align-items:center; gap:8px;">
+                    <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                    Ghế của bạn đang được khóa giữ tạm thời trên hệ thống
+                </span>
+                <span>Thời gian còn lại: <b class="mono" id="holdTimerText" style="font-size:15px;">15:00</b></span>
+            </div>
+
+            <div class="checkout-layout">
+                <!-- CỘT TRÁI: THÂN MÁY BAY -->
+                <div class="aircraft-stage">
+                    <div class="fuselage">
+                        <div class="cockpit-visor"></div>
+                        <div class="cockpit-badge">BUỒNG LÁI • FLIGHT DECK</div>
+                        <div class="galley-strip">
+                            <span>GALLEY / BẾP</span>
+                            <span>WC</span>
+                        </div>
+                        <div id="seatCabin"></div>
+                    </div>
+
+                    <div class="seat-legend">
+                        <div class="legend-item"><span class="legend-box" style="background:#FFFBEB; border-color:#F59E0B;"></span> Thương gia</div>
+                        <div class="legend-item"><span class="legend-box" style="background:#ECFDF5; border-color:#34D399;"></span> Phổ thông</div>
+                        <div class="legend-item"><span class="legend-box" style="background:#FFFBEB; border-color:#FCD34D;"></span> Đang giữ</div>
+                        <div class="legend-item"><span class="legend-box" style="background:#E2E8F0; border-color:#CBD5E1;"></span> Đã bán</div>
+                        <div class="legend-item"><span class="legend-box" style="background:#0284C7; border-color:#0B1F3A;"></span> Đang chọn</div>
+                    </div>
+
+                    <div class="fare-inspector" id="fareInspector">
+                        <span style="color:var(--muted);">Di chuyển chuột hoặc chạm vào bất kỳ ghế nào trên sơ đồ để xem chi tiết hành lý xách tay, ký gửi và điều kiện hoàn/đổi vé.</span>
+                    </div>
+                </div>
+
+                <!-- CỘT PHẢI: HÀNH KHÁCH + DỊCH VỤ + HÓA ĐƠN -->
+                <div>
+                    <div class="section-box">
+                        <h3 class="section-box-title">
+                            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                            1. Thông tin hành khách bay
+                        </h3>
+                        <div id="passengerForm"></div>
+                    </div>
+
+                    <div class="section-box">
+                        <h3 class="section-box-title">
+                            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M6 20h0a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h0"/><path d="M8 18V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v14"/><path d="M10 20h4"/><circle cx="16" cy="20" r="2"/><circle cx="8" cy="20" r="2"/></svg>
+                            2. Dịch vụ bổ trợ (Hành lý, Suất ăn, Bảo hiểm)
+                        </h3>
+                        <div id="ancillariesList" class="anc-grid"></div>
+                    </div>
+
+                    <div class="invoice-box">
+                        <div class="invoice-row">
+                            <span>Giá vé (<span id="seatCountLabel">0</span> ghế đã chọn)</span>
+                            <span class="mono" id="seatSubtotalText">0 đ</span>
+                        </div>
+                        <div class="invoice-row">
+                            <span>Dịch vụ bổ trợ đi kèm</span>
+                            <span class="mono" id="ancSubtotalText">0 đ</span>
+                        </div>
+                        <div class="invoice-row">
+                            <span>Thuế &amp; Phí sân bay</span>
+                            <span style="color:#34D399; font-weight:700;">Đã bao gồm</span>
+                        </div>
+                        <div class="invoice-total">
+                            <span>Tổng thanh toán</span>
+                            <span class="mono" style="color:#38BDF8;" id="grandTotalText">0 đ</span>
+                        </div>
+                        <button type="button" class="btn btn-primary" style="width:100%; margin-top:16px; padding:13px;" onclick="createBooking(this)">
+                            Xác Nhận Đặt Chỗ &amp; Thanh Toán
+                            <svg class="icon icon-sm" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- THANH TOÁN -->
+        <div id="paymentSection" class="card hidden">
+            <div class="card-header">
+                <h2 class="card-title">
+                    <svg class="icon" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+                    Cổng Thanh Toán Trực Tuyến
+                </h2>
+                <span class="pill pill-PENDING">ĐANG CHỜ THANH TOÁN</span>
+            </div>
+
+            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:16px; margin-bottom:20px;">
+                <div class="kpi-card" style="background:var(--surface-subtle);">
+                    <div class="kpi-label">Mã đặt chỗ (PNR) / Mã giao dịch</div>
+                    <div class="kpi-val mono" style="font-size:18px; color:var(--primary-hover);">
+                        <span id="payPnrText"></span> • <span id="payCodeText"></span>
+                    </div>
+                </div>
+                <div class="kpi-card" style="background:var(--surface-subtle);">
+                    <div class="kpi-label">Tổng số tiền thanh toán</div>
+                    <div class="kpi-val mono" style="color:var(--success);" id="payAmountText"></div>
+                </div>
+            </div>
+
+            <div style="display:flex; gap:12px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary" onclick="goToVnPay()">
+                    <svg class="icon icon-sm" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+                    Thanh toán qua VNPAY
+                </button>
+                <button type="button" class="btn btn-success" onclick="completeSandboxPayment(this)">
+                    <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                    Giả lập Thanh Toán Thành Công
+                </button>
+                <button type="button" class="btn btn-danger" onclick="cancelCurrentBooking(this)">
+                    Hủy Đặt Chỗ
+                </button>
+            </div>
+        </div>
     </div>
 </div>
 
-<script>
-    const state = {
-        token: null,
-        userEmail: null,
-        flightId: null,
-        airlineName: '',
-        selectedSeats: [], // Mảng chứa object { id, seatNumber, price, seatClass }
-        ancillariesData: [],
-        bookingId: null,
-        paymentCode: null,
-        checkoutUrl: null
-    };
+<!-- ==================== TAB 2: TRA CỨU MÃ PNR ==================== -->
+<div id="lookupTab" class="container hidden" style="padding-top:36px;">
+    <div class="card" style="max-width:580px; margin:0 auto;">
+        <div class="card-header">
+            <h2 class="card-title">
+                <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                Tra Cứu Vé Điện Tử Theo Mã Đặt Chỗ (PNR)
+            </h2>
+        </div>
+        <form onsubmit="lookupBooking(event)">
+            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:14px;">
+                <div class="field-group">
+                    <label>Mã đặt chỗ (PNR 6 ký tự)</label>
+                    <input id="lookupPnr" class="mono" placeholder="VD: SB8K2P" style="text-transform:uppercase;" required>
+                </div>
+                <div class="field-group">
+                    <label>Email người đặt vé</label>
+                    <input id="lookupEmail" type="email" placeholder="test@example.com" required>
+                </div>
+            </div>
+            <button type="submit" id="lookupSubmitBtn" class="btn btn-primary" style="width:100%; margin-top:16px;">
+                <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                Tra Cứu &amp; In Thẻ Lên Máy Bay
+            </button>
+        </form>
+    </div>
+</div>
 
-    const nextDay = new Date();
-    nextDay.setDate(nextDay.getDate() + 1);
-    document.getElementById('date').valueAsDate = nextDay;
+<!-- ==================== TAB 3: VÉ CỦA TÔI ==================== -->
+<div id="myBookingsTab" class="container hidden" style="padding-top:32px;">
+    <div class="card">
+        <div class="card-header">
+            <h2 class="card-title">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/></svg>
+                Quản Lý Đặt Chỗ &amp; Thẻ Lên Máy Bay Của Tôi
+            </h2>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="loadMyBookings()">
+                <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 21v-5h5"/></svg>
+                Làm mới danh sách
+            </button>
+        </div>
+        <div id="myBookingsList"></div>
+    </div>
+</div>
 
-    function apiUrl() { return document.getElementById('apiUrl').value.replace(/\/$/, ''); }
+<!-- ==================== TAB 4: CỔNG QUẢN TRỊ (ADMIN) ==================== -->
+<div id="adminTab" class="container hidden" style="padding-top:32px;">
+    <div class="kpi-grid" id="adminKpiGrid"></div>
 
-    function showPage(pageId) {
-        ['loginPage', 'registerPage', 'mainPage'].forEach(id => {
-            document.getElementById(id).classList.add('hidden');
-        });
-        document.getElementById(pageId).classList.remove('hidden');
-    }
+    <!-- BIỂU ĐỒ PHÂN TÍCH DOANH THU & TỶ LỆ LẤP ĐẦY -->
+    <div class="analytics-grid">
+        <div class="card" style="margin-bottom:0;">
+            <div class="card-header">
+                <h2 class="card-title">
+                    <svg class="icon" viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+                    Tỷ Trọng Doanh Thu Theo Hãng Bay
+                </h2>
+            </div>
+            <div id="adminRevenueChart"></div>
+        </div>
 
-    function showMsg(id, text, isSuccess) {
-        const el = document.getElementById(id);
-        el.textContent = text;
-        el.className = 'toast ' + (isSuccess ? 'success' : 'error');
-    }
+        <div class="card" style="margin-bottom:0;">
+            <div class="card-header">
+                <h2 class="card-title">Hiệu Suất Khai Thác Ghế</h2>
+            </div>
+            <div id="adminOccupancyChart"></div>
+        </div>
+    </div>
 
-    async function api(path, method, body, auth = false) {
-        const headers = { 'Content-Type': 'application/json' };
-        if (auth && state.token) headers['Authorization'] = 'Bearer ' + state.token;
-        const res = await fetch(apiUrl() + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.message || ('Lỗi ' + res.status));
-        return data;
-    }
+    <!-- MỞ BÁN CHUYẾN BAY MỚI -->
+    <div class="card">
+        <div class="card-header">
+            <h2 class="card-title">Mở Bán Chuyến Bay Mới</h2>
+        </div>
+        <form onsubmit="adminCreateFlight(event)">
+            <div style="display:grid; grid-template-columns: repeat(4, 1fr); gap:14px;">
+                <div class="field-group">
+                    <label>Số hiệu chuyến bay</label>
+                    <input id="admFlightNo" class="mono" placeholder="VD: VN888" required>
+                </div>
+                <div class="field-group">
+                    <label>Hãng hàng không</label>
+                    <select id="admAirline">
+                        <option value="Vietnam Airlines">Vietnam Airlines</option>
+                        <option value="VietJet Air">VietJet Air</option>
+                        <option value="Bamboo Airways">Bamboo Airways</option>
+                    </select>
+                </div>
+                <div class="field-group">
+                    <label>Sân bay đi</label>
+                    <select id="admSource"></select>
+                </div>
+                <div class="field-group">
+                    <label>Sân bay đến</label>
+                    <select id="admDest"></select>
+                </div>
+                <div class="field-group">
+                    <label>Ngày giờ cất cánh (UTC)</label>
+                    <input id="admDeparture" type="datetime-local" required>
+                </div>
+                <div class="field-group">
+                    <label>Thời gian bay (giờ)</label>
+                    <input id="admDuration" type="number" value="2" min="1" max="15" required>
+                </div>
+                <div class="field-group">
+                    <label>Giá Economy (VNĐ)</label>
+                    <input id="admEcoPrice" type="number" value="1350000" required>
+                </div>
+                <div class="field-group">
+                    <label>Giá Business (VNĐ)</label>
+                    <input id="admBusPrice" type="number" value="3200000" required>
+                </div>
+            </div>
+            <button type="submit" id="admCreateFlightBtn" class="btn btn-primary" style="margin-top:16px;">
+                <svg class="icon icon-sm" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                Mở Bán Chuyến Bay &amp; Khởi Tạo 60 Ghế
+            </button>
+        </form>
+    </div>
 
-    async function login() {
-        const email = document.getElementById('loginEmail').value;
-        try {
-            const data = await api('/auth/login', 'POST', {
-                email: email,
-                password: document.getElementById('loginPassword').value
-            });
-            state.token = data.accessToken;
-            state.userEmail = email;
-            document.getElementById('userEmailDisplay').textContent = email;
-            showPage('mainPage');
-        } catch (e) { showMsg('loginMsg', e.message, false); }
-    }
+    <!-- BỔ SUNG SÂN BAY MỚI -->
+    <div class="card">
+        <div class="card-header">
+            <h2 class="card-title">Mở Rộng Mạng Đường Bay (Thêm Sân Bay)</h2>
+        </div>
+        <form onsubmit="adminCreateAirport(event)">
+            <div style="display:grid; grid-template-columns: 0.7fr 1.3fr 1fr auto; gap:14px; align-items:end;">
+                <div class="field-group">
+                    <label>Mã IATA (3 ký tự)</label>
+                    <input id="admAirportCode" class="mono" maxlength="3" placeholder="VD: DLI" style="text-transform:uppercase;" required>
+                </div>
+                <div class="field-group">
+                    <label>Tên sân bay</label>
+                    <input id="admAirportName" placeholder="VD: Liên Khương" required>
+                </div>
+                <div class="field-group">
+                    <label>Thành phố / Tỉnh</label>
+                    <input id="admAirportCity" placeholder="VD: Đà Lạt" required>
+                </div>
+                <button type="submit" id="admCreateAirportBtn" class="btn btn-secondary">
+                    <svg class="icon icon-sm" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                    Thêm Sân Bay
+                </button>
+            </div>
+        </form>
+    </div>
 
-    async function register() {
-        const email = document.getElementById('regEmail').value;
-        try {
-            const data = await api('/auth/register', 'POST', {
-                email: email,
-                password: document.getElementById('regPassword').value,
-                fullName: document.getElementById('regFullName').value
-            });
-            state.token = data.accessToken;
-            state.userEmail = email;
-            document.getElementById('userEmailDisplay').textContent = email;
-            showPage('mainPage');
-        } catch (e) { showMsg('regMsg', e.message, false); }
-    }
+    <!-- LỊCH KHAI THÁC CHUYẾN BAY -->
+    <div class="card">
+        <div class="card-header">
+            <h2 class="card-title">Lịch Khai Thác Chuyến Bay</h2>
+        </div>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Số hiệu</th>
+                        <th>Hãng bay</th>
+                        <th>Hành trình</th>
+                        <th>Khởi hành</th>
+                        <th>Ghế trống</th>
+                        <th>Giá từ</th>
+                        <th>Thao tác</th>
+                    </tr>
+                </thead>
+                <tbody id="adminFlightsBody"></tbody>
+            </table>
+        </div>
+    </div>
 
-    function logout() {
-        state.token = null;
-        state.userEmail = null;
-        showPage('loginPage');
-    }
+    <!-- QUẢN LÝ ĐẶT VÉ & DUYỆT HOÀN TIỀN -->
+    <div class="card">
+        <div class="card-header">
+            <h2 class="card-title">Quản Lý Đặt Vé &amp; Duyệt Hoàn Tiền</h2>
+            <div style="width:280px;">
+                <input id="adminBookingSearch" placeholder="Tìm nhanh mã PNR, email, chuyến bay..." oninput="filterAdminBookings()">
+            </div>
+        </div>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Mã PNR</th>
+                        <th>Khách hàng</th>
+                        <th>Chuyến bay</th>
+                        <th>Ghế</th>
+                        <th>Tổng tiền</th>
+                        <th>Trạng thái vé</th>
+                        <th>Thanh toán</th>
+                        <th>Thao tác</th>
+                    </tr>
+                </thead>
+                <tbody id="adminBookingsBody"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
 
-    // 1. Tìm kiếm chuyến bay (Hiển thị Đa hãng bay & Ghế trống)
-    async function searchFlights() {
-        const list = document.getElementById('flightList');
-        list.innerHTML = '';
-        try {
-            const flights = await api(`/flights/search?sourceAirportCode=${document.getElementById('source').value}&destAirportCode=${document.getElementById('dest').value}&departureDate=${document.getElementById('date').value}`, 'GET');
-            if (!flights || flights.length === 0) { showMsg('searchMsg', 'Không tìm thấy chuyến bay.', false); return; }
-            showMsg('searchMsg', `Tìm thấy ${flights.length} chuyến bay.`, true);
+<!-- ==================== MODAL ĐĂNG NHẬP / ĐĂNG KÝ ==================== -->
+<div id="authModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeAuthModal()">
+    <div class="modal-card">
+        <div class="card-header" style="margin-bottom:16px;">
+            <h2 class="card-title" id="authModalTitle">Đăng Nhập Tài Khoản</h2>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="closeAuthModal()">✕</button>
+        </div>
 
-            flights.forEach(f => {
-                const div = document.createElement('div');
-                div.className = 'flight-item';
-                const fId = f.id || f.flightId;
-                const time = new Date(f.departureTime).toLocaleString('vi-VN');
-                const airline = f.airlineName || 'Vietnam Airlines';
-                const availSeats = f.availableSeats !== undefined ? f.availableSeats : 60;
-                const totalSeats = f.totalSeats || 60;
+        <div style="display:flex; gap:8px; margin-bottom:16px;">
+            <button type="button" class="btn btn-secondary btn-sm" style="flex:1;" onclick="fillDemoAccount('user')">
+                <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                Tài khoản Khách
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" style="flex:1;" onclick="fillDemoAccount('admin')">
+                <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                Tài khoản Admin
+            </button>
+        </div>
 
-                div.innerHTML = `
-                    <div>
-                        <strong style="font-size:16px;">[${airline}] ${f.flightNumber}</strong>
-                        <div style="font-size:13px; color:var(--muted); margin-top:4px;">
-                            ${f.sourceCode || f.source?.code} → ${f.destCode || f.destination?.code} | ${time}
-                        </div>
-                        <small style="color:var(--muted)">Chỗ trống: <strong style="color:var(--text)">${availSeats}/${totalSeats}</strong></small>
-                    </div>
-                    <div>
-                        <button class="secondary" style="padding:6px 12px; font-size:12px; margin-top:4px;"
-                                onclick="selectFlight('${fId}', '${f.flightNumber}', '${airline}')">Chọn ghế</button>
-                    </div>
-                `;
-                list.appendChild(div);
-            });
-        } catch (e) { showMsg('searchMsg', e.message, false); }
-    }
+        <form onsubmit="submitAuth(event)">
+            <div id="regNameGroup" class="field-group hidden" style="margin-bottom:12px;">
+                <label>Họ và tên</label>
+                <input id="authFullName" value="Nguyễn Văn An">
+            </div>
+            <div class="field-group" style="margin-bottom:12px;">
+                <label>Địa chỉ Email</label>
+                <input id="authEmail" type="email" value="test@example.com" required>
+            </div>
+            <div class="field-group" style="margin-bottom:18px;">
+                <label>Mật khẩu</label>
+                <input id="authPassword" type="password" value="123456" required>
+            </div>
+            <button type="submit" class="btn btn-primary" style="width:100%;" id="authSubmitBtn">Đăng Nhập</button>
+        </form>
 
-    async function selectFlight(id, number, airline) {
-        state.flightId = id;
-        state.airlineName = airline;
-        state.selectedSeats = [];
-        document.getElementById('selectedFlightNumber').textContent = `${number} (${airline})`;
-        document.getElementById('seatPanel').classList.remove('hidden');
-        document.getElementById('confirmPanel').classList.add('hidden');
-        await loadSeats();
-    }
+        <div style="text-align:center; margin-top:16px; font-size:13px;">
+            <a href="#" style="color:var(--primary-hover); font-weight:700; text-decoration:none;" id="authSwitchLink" onclick="toggleAuthMode(); return false;">
+                Chưa có tài khoản? Đăng ký thành viên mới
+            </a>
+        </div>
+    </div>
+</div>
 
-    // Tải sơ đồ ghế (Hiển thị phân hạng BUSINESS / ECONOMY + Giá vé riêng)
-    async function loadSeats() {
-        const grid = document.getElementById('seatGrid');
-        grid.innerHTML = '';
-        try {
-            const seats = await api(`/flights/${state.flightId}/seats`, 'GET', null, true);
-            seats.forEach(s => {
-                const div = document.createElement('div');
-                const status = (s.status || '').toLowerCase();
-                const seatId = s.id || s.seatId;
-                const seatClass = s.seatClass || (s.seatNumber.startsWith('1') || s.seatNumber.startsWith('2') ? 'BUSINESS' : 'ECONOMY');
-                const price = s.price || (seatClass === 'BUSINESS' ? 3000000 : 1200000);
+<!-- ==================== MODAL XÁC NHẬN TÙY CHỈNH ==================== -->
+<div id="confirmModal" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:400px;">
+        <h3 id="confirmTitle" style="margin:0 0 8px; font-size:18px; font-weight:800; color:var(--navy-900);">Xác nhận thao tác</h3>
+        <p id="confirmMessage" style="margin:0 0 22px; font-size:14px; color:var(--text-secondary); line-height:1.55;"></p>
+        <div style="display:flex; justify-content:flex-end; gap:10px;">
+            <button type="button" id="confirmCancelBtn" class="btn btn-secondary">Quay lại</button>
+            <button type="button" id="confirmOkBtn" class="btn btn-danger">Xác nhận</button>
+        </div>
+    </div>
+</div>
 
-                div.className = `seat ${status} ${seatClass === 'BUSINESS' ? 'business' : ''}`;
-                div.innerHTML = `
-                    <span>${s.seatNumber}</span>
-                    <span style="font-size:9px; opacity:0.8;">${(price/1000).toLocaleString('vi-VN')}k</span>
-                `;
+<!-- ==================== MODAL THẺ LÊN MÁY BAY ĐIỆN TỬ ==================== -->
+<div id="ticketModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeTicketModal()">
+    <div class="boarding-pass">
+        <div class="bp-top">
+            <div>
+                <div style="font-size:11px; letter-spacing:1.2px; opacity:0.8; font-weight:700;">BOARDING PASS • THẺ LÊN MÁY BAY ĐIỆN TỬ</div>
+                <div style="font-size:20px; font-weight:800; margin-top:2px;" id="bpAirline">Vietnam Airlines</div>
+            </div>
+            <div style="text-align:right;">
+                <div style="font-size:11px; opacity:0.8; font-weight:700;">MÃ ĐẶT CHỖ (PNR)</div>
+                <div class="mono" style="font-size:24px; font-weight:800; letter-spacing:2px; color:#7DD3FC;" id="bpPnr">SB8K2P</div>
+            </div>
+        </div>
 
-                if (status === 'available') {
-                    div.onclick = () => toggleSeat(div, seatId, s.seatNumber, price, seatClass);
-                }
-                grid.appendChild(div);
-            });
-        } catch (e) { showMsg('bookingMsg', e.message, false); }
-    }
+        <div class="bp-main">
+            <div class="bp-route">
+                <div>
+                    <div class="bp-iata mono" id="bpSrcCode">HAN</div>
+                    <div style="font-size:13px; color:var(--muted); font-weight:600;" id="bpSrcCity">Hà Nội</div>
+                </div>
+                <div style="text-align:center;">
+                    <svg class="icon icon-lg" style="color:var(--primary);" viewBox="0 0 24 24"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>
+                    <div class="mono" style="font-size:12px; font-weight:800; color:var(--primary-hover); margin-top:4px;" id="bpFlightNo">VN101</div>
+                </div>
+                <div style="text-align:right;">
+                    <div class="bp-iata mono" id="bpDestCode">SGN</div>
+                    <div style="font-size:13px; color:var(--muted); font-weight:600;" id="bpDestCity">TP.HCM</div>
+                </div>
+            </div>
 
-    // Chọn / Bỏ chọn Ghế
-    async function toggleSeat(div, seatId, seatNumber, price, seatClass) {
-        if (div.classList.contains('selected')) {
-            await releaseSingleSeat(seatId, seatNumber);
-            return;
-        }
+            <div class="bp-meta-grid">
+                <div>
+                    <div class="bp-field-label">Giờ khởi hành</div>
+                    <div class="bp-field-val" id="bpDeparture"></div>
+                </div>
+                <div>
+                    <div class="bp-field-label">Trạng thái hồ sơ</div>
+                    <div class="bp-field-val" id="bpStatus"></div>
+                </div>
+                <div style="grid-column: span 2;">
+                    <div class="bp-field-label">Hành khách</div>
+                    <div class="bp-field-val" id="bpPassengers"></div>
+                </div>
+                <div>
+                    <div class="bp-field-label">Số ghế &amp; Hạng khoang</div>
+                    <div class="bp-field-val mono" style="color:var(--primary-hover);" id="bpSeats"></div>
+                </div>
+                <div>
+                    <div class="bp-field-label">Tổng thanh toán</div>
+                    <div class="bp-field-val mono" style="color:var(--success);" id="bpTotal"></div>
+                </div>
+                <div style="grid-column: span 2;">
+                    <div class="bp-field-label">Dịch vụ bổ trợ</div>
+                    <div class="bp-field-val" style="font-weight:500;" id="bpAncillaries"></div>
+                </div>
+            </div>
+        </div>
 
-        try {
-            await api('/bookings/hold-seat', 'POST', { flightId: state.flightId, seatId }, true);
-            div.classList.add('selected');
-            state.selectedSeats.push({ id: seatId, seatNumber, price, seatClass });
-            showMsg('bookingMsg', `Đã giữ ghế ${seatNumber} (${seatClass}) trong 15 phút!`, true);
-            renderPassengerForm();
-        } catch (e) {
-            showMsg('bookingMsg', e.message, false);
-        }
-    }
+        <div class="bp-tear">
+            <div style="display:flex; align-items:center; gap:14px;">
+                <div class="qr-box" id="bpQrCode"></div>
+                <div>
+                    <div class="mono" style="font-size:11px; font-weight:800; color:var(--navy-900);">IATA E-TICKET VERIFIED</div>
+                    <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Quét mã QR tại quầy thủ tục hoặc cửa khởi hành</div>
+                </div>
+            </div>
+            <div class="no-print" style="display:flex; gap:8px;">
+                <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">
+                    <svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/></svg>
+                    In Vé / PDF
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="closeTicketModal()">Đóng</button>
+            </div>
+        </div>
+    </div>
+</div>
 
-    async function releaseSingleSeat(seatId, seatNumber) {
-        try {
-            await api(`/bookings/${state.flightId}/seats/${seatId}/hold`, 'DELETE', null, true).catch(() => {
-                return api(`/bookings/release-hold?flightId=${state.flightId}&seatId=${seatId}`, 'POST', null, true);
-            });
-
-            state.selectedSeats = state.selectedSeats.filter(s => s.id !== seatId);
-            showMsg('bookingMsg', 'Đã nhả giữ chỗ ghế ' + seatNumber + ' thành công!', true);
-            await loadSeats();
-            renderPassengerForm();
-        } catch (e) {
-            showMsg('bookingMsg', 'Lỗi nhả ghế: ' + e.message, false);
-        }
-    }
-
-    function renderPassengerForm() {
-        const form = document.getElementById('passengerForm');
-        form.innerHTML = state.selectedSeats.length ? '<label style="margin-top:12px; font-size:13px; font-weight:600;">Thông tin hành khách:</label>' : '';
-        state.selectedSeats.forEach((seat, i) => {
-            const row = document.createElement('div');
-            row.className = 'passenger-row';
-            row.innerHTML = `
-                <span style="font-size:12px; align-self:center; min-width:55px; color:var(--accent);">Ghế ${seat.seatNumber}:</span>
-                <input placeholder="Họ tên" data-field="fullName" data-index="${i}" value="Nguyen Van A">
-                <input placeholder="Số HC/CCCD" data-field="passportNumber" data-index="${i}" value="B1234567">
-                <input type="date" data-field="dob" data-index="${i}" value="1995-01-01">
-            `;
-            form.appendChild(row);
-        });
-        updateEstimatedPrice();
-    }
-
-    function updateEstimatedPrice() {
-        let seatTotal = state.selectedSeats.reduce((sum, s) => sum + s.price, 0);
-        let ancTotal = 0;
-        state.ancillariesData.forEach(a => {
-            const qty = parseInt(document.getElementById(`anc-${a.id}`)?.value || 0);
-            ancTotal += qty * (a.basePrice || 0);
-        });
-        const total = seatTotal + ancTotal;
-        document.getElementById('totalEstimatedPrice').textContent = Number(total).toLocaleString('vi-VN');
-        return total;
-    }
-
-    // 2. Tạo Đơn Đặt Vé (Gửi đầy đủ Ghế, Hành khách và Dịch vụ đi kèm)
-    async function createBooking() {
-        if (state.selectedSeats.length === 0) {
-            showMsg('bookingMsg', 'Chưa chọn ghế nào.', false);
-            return;
-        }
-
-        const passengers = state.selectedSeats.map((_, i) => ({
-            fullName: document.querySelector(`[data-field="fullName"][data-index="${i}"]`)?.value || 'Nguyen Van A',
-            passportNumber: document.querySelector(`[data-field="passportNumber"][data-index="${i}"]`)?.value || 'B1234567',
-            dob: document.querySelector(`[data-field="dob"][data-index="${i}"]`)?.value || '1995-01-01'
-        }));
-
-        const ancillaries = state.ancillariesData.map(a => ({
-            ancillaryItemId: a.id,
-            quantity: parseInt(document.getElementById(`anc-${a.id}`)?.value || 0)
-        })).filter(a => a.quantity > 0);
-
-        try {
-            const booking = await api('/bookings', 'POST', {
-                flightId: state.flightId,
-                seatIds: state.selectedSeats.map(s => s.id),
-                passengers,
-                ancillaries
-            }, true);
-
-            state.bookingId = booking.id;
-
-            // Gọi tạo giao dịch thanh toán
-            const payment = await api('/payments', 'POST', {
-                bookingId: state.bookingId
-            }, true).catch(() => ({
-                paymentCode: 'TXN-' + Date.now(),
-                amount: booking.totalPrice,
-                expiresAt: new Date(Date.now() + 900000).toISOString(),
-                checkoutUrl: null
-            }));
-
-            state.paymentCode = payment.paymentCode;
-            state.checkoutUrl = payment.checkoutUrl;
-
-            document.getElementById('paymentCodeText').textContent = state.paymentCode;
-            document.getElementById('paymentAmountText').textContent = Number(booking.totalPrice || payment.amount).toLocaleString('vi-VN') + ' đ';
-            document.getElementById('paymentStatusText').textContent = 'Giao dịch đang chờ thanh toán.';
-
-            document.getElementById('confirmPanel').classList.remove('hidden');
-            showMsg('bookingMsg', 'Đã tạo Booking và đơn thanh toán thành công!', true);
-        } catch (e) {
-            showMsg('bookingMsg', e.message, false);
-        }
-    }
-
-    function goToVnPay() {
-        if (!state.checkoutUrl) {
-            // Khởi tạo URL VNPAY trực tiếp nếu chưa có checkoutUrl
-            fetch(`${apiUrl()}/payments/vnpay/create`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.token },
-                body: JSON.stringify({ bookingId: state.bookingId })
-            }).then(r => r.json()).then(d => {
-                if (d.paymentUrl) window.location.assign(d.paymentUrl);
-                else showMsg('confirmMsg', 'Lỗi tạo link VNPAY: ' + (d.message || ''), false);
-            }).catch(() => showMsg('confirmMsg', 'Chưa có cấu hình VNPAY URL.', false));
-            return;
-        }
-        window.location.assign(state.checkoutUrl);
-    }
-
-    async function cancelBooking() {
-        if (!state.bookingId) return;
-        try {
-            await api(`/bookings/${state.bookingId}/cancel`, 'POST', null, true);
-            showMsg('confirmMsg', 'Đã hủy booking thành công!', true);
-            await loadSeats();
-        } catch (e) { showMsg('confirmMsg', e.message, false); }
-    }
-
-    async function completeSandboxPayment() {
-        if (!state.paymentCode) {
-            showMsg('confirmMsg', 'Chưa có giao dịch thanh toán.', false);
-            return;
-        }
-
-        try {
-            const payment = await api(
-                `/payments/${encodeURIComponent(state.paymentCode)}/sandbox/complete`,
-                'POST',
-                null,
-                true
-            ).catch(() => {
-                // Fallback nếu dùng API confirm trực tiếp
-                return api(`/bookings/${state.bookingId}/confirm`, 'POST', null, true);
-            });
-
-            showMsg(
-                'confirmMsg',
-                'Đã giả lập thanh toán thành công! Booking đã chuyển sang trạng thái CONFIRMED.',
-                true
-            );
-
-            await loadSeats();
-        } catch (e) {
-            showMsg('confirmMsg', e.message, false);
-        }
-    }
-</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="/js/app.js"></script>
 </body>
 </html>

@@ -19,15 +19,17 @@ public interface FlightSeatRepository extends JpaRepository<FlightSeat, UUID> {
 
     List<FlightSeat> findByIdIn(List<UUID> ids);
 
-    /**
-     * PESSIMISTIC_WRITE = tương đương "SELECT ... FOR UPDATE" trong SQL thuần.
-     * Transaction thứ 2 gọi hàm này trên cùng 1 dòng sẽ phải CHỜ transaction thứ 1
-     * commit/rollback xong mới đọc được -> đây là Lớp 2 chống race condition.
-     */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select s from FlightSeat s where s.id = :id")
     Optional<FlightSeat> findByIdForUpdate(@Param("id") UUID id);
 
-    // Dùng cho job tự động nhả ghế hết hạn giữ chỗ (thay thế cho BullMQ ở bản Node.js)
+    // Khóa danh sách ghế theo thứ tự ID tăng dần để phòng tránh deadlock khi nhiều người đặt cùng lúc
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from FlightSeat s where s.id in :ids order by s.id asc")
+    List<FlightSeat> findByIdInForUpdate(@Param("ids") List<UUID> ids);
+
     List<FlightSeat> findByStatusAndHeldUntilBefore(SeatStatus status, Instant time);
+
+    @Query("select count(s) from FlightSeat s where s.flight.id = :flightId and s.status <> com.example.flightbooking.entity.SeatStatus.AVAILABLE")
+    long countOccupiedSeatsByFlightId(@Param("flightId") UUID flightId);
 }

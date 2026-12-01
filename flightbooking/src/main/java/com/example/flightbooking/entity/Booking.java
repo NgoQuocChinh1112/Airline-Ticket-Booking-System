@@ -2,6 +2,7 @@ package com.example.flightbooking.entity;
 
 import jakarta.persistence.*;
 import java.math.BigDecimal;
+import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -11,9 +12,15 @@ import java.util.UUID;
 @Table(name = "bookings")
 public class Booking {
 
+    private static final String PNR_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private static final SecureRandom RANDOM = new SecureRandom();
+
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
+
+    @Column(name = "pnr_code", unique = true, length = 10)
+    private String pnrCode;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", nullable = false)
@@ -39,10 +46,27 @@ public class Booking {
     @OneToMany(mappedBy = "booking", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<Passenger> passengers = new ArrayList<>();
 
+    @OneToMany(mappedBy = "booking", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<BookingAncillary> ancillaries = new ArrayList<>();
+
     public Booking() {}
+
+    @PrePersist
+    public void generatePnrIfMissing() {
+        if (this.pnrCode == null || this.pnrCode.isBlank()) {
+            StringBuilder sb = new StringBuilder(6);
+            for (int i = 0; i < 6; i++) {
+                sb.append(PNR_CHARS.charAt(RANDOM.nextInt(PNR_CHARS.length())));
+            }
+            this.pnrCode = sb.toString();
+        }
+    }
 
     public UUID getId() { return id; }
     public void setId(UUID id) { this.id = id; }
+
+    public String getPnrCode() { return pnrCode; }
+    public void setPnrCode(String pnrCode) { this.pnrCode = pnrCode; }
 
     public User getUser() { return user; }
     public void setUser(User user) { this.user = user; }
@@ -64,4 +88,7 @@ public class Booking {
 
     public List<Passenger> getPassengers() { return passengers; }
     public void setPassengers(List<Passenger> passengers) { this.passengers = passengers; }
+
+    public List<BookingAncillary> getAncillaries() { return ancillaries; }
+    public void setAncillaries(List<BookingAncillary> ancillaries) { this.ancillaries = ancillaries; }
 }

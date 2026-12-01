@@ -1,8 +1,11 @@
 package com.example.flightbooking.controller;
 
 import com.example.flightbooking.dto.FlightSearchResult;
+import com.example.flightbooking.entity.Airport;
 import com.example.flightbooking.entity.Flight;
+import com.example.flightbooking.repository.AirportRepository;
 import com.example.flightbooking.service.FlightService;
+import org.springframework.data.domain.Sort;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -13,12 +16,18 @@ import java.util.UUID;
 public class FlightController {
 
     private final FlightService flightService;
+    private final AirportRepository airportRepository;
 
-    public FlightController(FlightService flightService) {
+    public FlightController(FlightService flightService, AirportRepository airportRepository) {
         this.flightService = flightService;
+        this.airportRepository = airportRepository;
     }
 
-    // VD: /flights/search?sourceAirportCode=HAN&destAirportCode=SGN&departureDate=2026-09-25
+    @GetMapping("/airports")
+    public List<Airport> getAirports() {
+        return airportRepository.findAll(Sort.by(Sort.Direction.ASC, "code"));
+    }
+
     @GetMapping("/search")
     public List<FlightSearchResult> search(
             @RequestParam String sourceAirportCode,

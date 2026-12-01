@@ -3,7 +3,6 @@ package com.example.flightbooking.service;
 import com.example.flightbooking.entity.Flight;
 import com.example.flightbooking.entity.FlightPricingRule;
 import com.example.flightbooking.entity.FlightSeat;
-import com.example.flightbooking.entity.SeatStatus;
 import com.example.flightbooking.exception.ApiException;
 import com.example.flightbooking.repository.FlightRepository;
 import com.example.flightbooking.repository.FlightSeatRepository;
@@ -11,6 +10,7 @@ import com.example.flightbooking.repository.PricingRepository;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -35,19 +35,12 @@ public class PricingService {
         Flight flight = flightRepository.findById(flightId)
                 .orElseThrow(() -> ApiException.notFound("Không tìm thấy chuyến bay"));
 
-        // Tính tỷ lệ lấp đầy ghế
         long totalSeats = flight.getTotalSeats() != null ? flight.getTotalSeats() : 60;
-        List<FlightSeat> seats = flightSeatRepository.findByFlightIdOrderBySeatNumberAsc(flightId);
+        long occupiedSeats = flightSeatRepository.countOccupiedSeatsByFlightId(flightId);
+        double occupancyRate = totalSeats > 0 ? (double) occupiedSeats / totalSeats : 0.0;
 
-        long bookedSeats = seats.stream()
-                .filter(s -> s.getStatus() == SeatStatus.BOOKED || s.getStatus() == SeatStatus.HELD)
-                .count();
-        double occupancyRate = totalSeats > 0 ? (double) bookedSeats / totalSeats : 0.0;
-
-        // Tính số ngày còn lại tới giờ khởi hành
         long daysUntilDeparture = ChronoUnit.DAYS.between(Instant.now(), flight.getDepartureTime());
 
-        // Tìm các quy tắc định giá (Pricing Rules) cho chuyến bay này
         List<FlightPricingRule> rules = pricingRuleRepository.findByFlightId(flightId);
 
         BigDecimal maxMultiplier = BigDecimal.ONE;
@@ -66,13 +59,9 @@ public class PricingService {
         return maxMultiplier;
     }
 
-    /**
-     * 2. Tính giá vé khởi điểm (Giá ghế thấp nhất x Hệ số nhân) để hiển thị trên giao diện Tìm kiếm.
-     */
     public BigDecimal calculateCurrentPrice(UUID flightId) {
         List<FlightSeat> seats = flightSeatRepository.findByFlightIdOrderBySeatNumberAsc(flightId);
 
-        // Lấy đơn giá vé thấp nhất trong danh sách các ghế của chuyến bay
         BigDecimal minSeatPrice = seats.stream()
                 .map(FlightSeat::getPrice)
                 .filter(price -> price != null)
@@ -80,15 +69,11 @@ public class PricingService {
                 .orElse(new BigDecimal("1200000"));
 
         BigDecimal multiplier = calculateMultiplier(flightId);
-
-        return minSeatPrice.multiply(multiplier);
+        return minSeatPrice.multiply(multiplier).setScale(0, RoundingMode.HALF_UP);
     }
 
-    /**
-     * 3. Tính giá vé thực tế cho 1 ghế cụ thể sau khi nhân hệ số động.
-     */
     public BigDecimal calculateSeatPrice(FlightSeat seat) {
         BigDecimal multiplier = calculateMultiplier(seat.getFlight().getId());
-        return seat.getPrice().multiply(multiplier);
+        return seat.getPrice().multiply(multiplier).setScale(0, RoundingMode.HALF_UP);
     }
 }

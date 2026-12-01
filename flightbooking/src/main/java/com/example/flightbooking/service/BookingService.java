@@ -1,21 +1,23 @@
 package com.example.flightbooking.service;
 
+import com.example.flightbooking.dto.BookingDetailResponse;
 import com.example.flightbooking.dto.CreateBookingRequest;
 import com.example.flightbooking.dto.HoldSeatRequest;
 import com.example.flightbooking.dto.PassengerDto;
 import com.example.flightbooking.entity.*;
 import com.example.flightbooking.exception.ApiException;
+import com.example.flightbooking.exception.SeatUnavailableAfterPaymentException;
 import com.example.flightbooking.repository.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
+import java.time.format.DateTimeParseException;
+import java.util.*;
 
 @Service
 public class BookingService {
@@ -24,6 +26,9 @@ public class BookingService {
     private final FlightSeatRepository flightSeatRepository;
     private final BookingRepository bookingRepository;
     private final UserRepository userRepository;
+    private final PaymentRepository paymentRepository;
+    private final AncillaryItemRepository ancillaryItemRepository;
+    private final TransactionRepository transactionRepository;
     private final RedisLockService redisLockService;
     private final PricingService pricingService;
     private final long holdSeconds;
@@ -32,6 +37,9 @@ public class BookingService {
                           FlightSeatRepository flightSeatRepository,
                           BookingRepository bookingRepository,
                           UserRepository userRepository,
+                          PaymentRepository paymentRepository,
+                          AncillaryItemRepository ancillaryItemRepository,
+                          TransactionRepository transactionRepository,
                           RedisLockService redisLockService,
                           PricingService pricingService,
                           @Value("${app.seat-hold-seconds}") long holdSeconds) {
@@ -39,6 +47,9 @@ public class BookingService {
         this.flightSeatRepository = flightSeatRepository;
         this.bookingRepository = bookingRepository;
         this.userRepository = userRepository;
+        this.paymentRepository = paymentRepository;
+        this.ancillaryItemRepository = ancillaryItemRepository;
+        this.transactionRepository = transactionRepository;
         this.redisLockService = redisLockService;
         this.pricingService = pricingService;
         this.holdSeconds = holdSeconds;
@@ -47,8 +58,9 @@ public class BookingService {
     /** BƯỚC 1: Giữ ghế tạm thời */
     @Transactional
     public FlightSeat holdSeat(String userId, HoldSeatRequest req) {
-        UUID flightId = UUID.fromString(req.getFlightId());
-        UUID seatId = UUID.fromString(req.getSeatId());
+        UUID flightId = parseUuid(req.getFlightId(), "flightId không hợp lệ");
+        UUID seatId = parseUuid(req.getSeatId(), "seatId không hợp lệ");
+
         boolean locked = redisLockService.acquireSeatLock(req.getFlightId(), req.getSeatId(), userId, holdSeconds);
         if (!locked) {
             throw ApiException.badRequest("Ghế này đang được người khác chọn hoặc xử lý");
@@ -56,6 +68,10 @@ public class BookingService {
         try {
             FlightSeat seat = flightSeatRepository.findByIdForUpdate(seatId)
                     .orElseThrow(() -> ApiException.notFound("Không tìm thấy ghế"));
+
+            if (!seat.getFlight().getId().equals(flightId)) {
+                throw ApiException.badRequest("Ghế không thuộc chuyến bay đã chọn");
+            }
 
             Instant now = Instant.now();
             if (seat.getStatus() == SeatStatus.BOOKED) {
@@ -79,25 +95,41 @@ public class BookingService {
         }
     }
 
-    /** BƯỚC 2: Tạo Booking PENDING */
+    /** BƯỚC 2: Tạo Booking PENDING (bao gồm ghế, hành khách và dịch vụ bổ trợ) */
     @Transactional
     public Booking createBooking(String userId, CreateBookingRequest req) {
-        User user = userRepository.findById(UUID.fromString(userId))
+        UUID userUuid = parseUuid(userId, "userId không hợp lệ");
+        UUID flightUuid = parseUuid(req.getFlightId(), "flightId không hợp lệ");
+
+        if (req.getSeatIds().size() != req.getPassengers().size()) {
+            throw ApiException.badRequest("Số lượng ghế và thông tin hành khách phải bằng nhau");
+        }
+
+        List<UUID> seatUuids = req.getSeatIds().stream()
+                .map(id -> parseUuid(id, "seatId không hợp lệ: " + id))
+                .distinct()
+                .toList();
+
+        if (seatUuids.size() != req.getSeatIds().size()) {
+            throw ApiException.badRequest("Danh sách ghế bị trùng lặp");
+        }
+
+        User user = userRepository.findById(userUuid)
                 .orElseThrow(() -> ApiException.notFound("Không tìm thấy người dùng"));
 
-        Flight flight = flightRepository.findById(UUID.fromString(req.getFlightId()))
+        Flight flight = flightRepository.findByIdForUpdate(flightUuid)
                 .orElseThrow(() -> ApiException.notFound("Không tìm thấy chuyến bay"));
 
-        List<UUID> seatUuids = req.getSeatIds().stream().map(UUID::fromString).toList();
-        List<FlightSeat> seats = flightSeatRepository.findByIdIn(seatUuids);
-
-        if (seats.size() != req.getSeatIds().size()) {
+        List<FlightSeat> seats = flightSeatRepository.findByIdInForUpdate(seatUuids);
+        if (seats.size() != seatUuids.size()) {
             throw ApiException.badRequest("Danh sách ghế không hợp lệ");
         }
 
-        // 1. Kiểm tra thời hạn giữ chỗ
         Instant now = Instant.now();
         for (FlightSeat seat : seats) {
+            if (!seat.getFlight().getId().equals(flightUuid)) {
+                throw ApiException.badRequest("Ghế " + seat.getSeatNumber() + " không thuộc chuyến bay này");
+            }
             if (seat.getStatus() != SeatStatus.HELD
                     || !userId.equals(seat.getHeldBy())
                     || seat.getHeldUntil() == null
@@ -106,21 +138,41 @@ public class BookingService {
             }
         }
 
-        // 2. Tính tổng tiền vé (Giá từng ghế x Hệ số Dynamic Pricing)
         BigDecimal multiplier = pricingService.calculateMultiplier(flight.getId());
-        BigDecimal totalSeatPrice = BigDecimal.ZERO;
+        BigDecimal totalPrice = BigDecimal.ZERO;
         for (FlightSeat seat : seats) {
-            BigDecimal actualSeatPrice = seat.getPrice().multiply(multiplier);
-            totalSeatPrice = totalSeatPrice.add(actualSeatPrice);
+            BigDecimal actualSeatPrice = seat.getPrice().multiply(multiplier).setScale(0, RoundingMode.HALF_UP);
+            totalPrice = totalPrice.add(actualSeatPrice);
         }
 
         Booking booking = new Booking();
         booking.setUser(user);
         booking.setFlight(flight);
         booking.setStatus(BookingStatus.PENDING);
-        booking.setTotalPrice(totalSeatPrice);
 
-        // 3. Gán ghế & Hành khách
+        // Xử lý dịch vụ đi kèm (Hành lý, suất ăn, bảo hiểm)
+        if (req.getAncillaries() != null) {
+            for (CreateBookingRequest.AncillaryRequest ancReq : req.getAncillaries()) {
+                if (ancReq.getQuantity() == null || ancReq.getQuantity() <= 0) {
+                    continue;
+                }
+                UUID itemId = parseUuid(ancReq.getAncillaryItemId(), "ancillaryItemId không hợp lệ");
+                AncillaryItem item = ancillaryItemRepository.findById(itemId)
+                        .orElseThrow(() -> ApiException.notFound("Không tìm thấy dịch vụ bổ trợ"));
+
+                BookingAncillary ba = new BookingAncillary();
+                ba.setBooking(booking);
+                ba.setAncillaryItem(item);
+                ba.setQuantity(ancReq.getQuantity());
+                ba.setUnitPrice(item.getPrice());
+                booking.getAncillaries().add(ba);
+
+                totalPrice = totalPrice.add(item.getPrice().multiply(BigDecimal.valueOf(ancReq.getQuantity())));
+            }
+        }
+
+        booking.setTotalPrice(totalPrice);
+
         Map<String, PassengerDto> seatIdToPassenger = mapSeatToPassenger(req);
         for (FlightSeat seat : seats) {
             BookingSeat bs = new BookingSeat();
@@ -131,13 +183,12 @@ public class BookingService {
             PassengerDto pDto = seatIdToPassenger.get(seat.getId().toString());
             Passenger passenger = new Passenger();
             passenger.setBooking(booking);
-            passenger.setFullName(pDto != null ? pDto.getFullName() : "Hành Khách");
-            passenger.setPassportNumber(pDto != null ? pDto.getPassportNumber() : "");
-            passenger.setDob(pDto != null && pDto.getDob() != null ? LocalDate.parse(pDto.getDob()) : LocalDate.now());
+            passenger.setFullName(pDto.getFullName().trim());
+            passenger.setPassportNumber(pDto.getPassportNumber().trim());
+            passenger.setDob(parseDob(pDto.getDob()));
             booking.getPassengers().add(passenger);
         }
 
-        // 4. Giảm số ghế trống khả dụng
         if (flight.getAvailableSeats() != null) {
             flight.setAvailableSeats(Math.max(0, flight.getAvailableSeats() - seats.size()));
             flightRepository.save(flight);
@@ -147,7 +198,7 @@ public class BookingService {
     }
 
     private Map<String, PassengerDto> mapSeatToPassenger(CreateBookingRequest req) {
-        Map<String, PassengerDto> map = new java.util.HashMap<>();
+        Map<String, PassengerDto> map = new HashMap<>();
         for (int i = 0; i < req.getSeatIds().size(); i++) {
             map.put(req.getSeatIds().get(i), req.getPassengers().get(i));
         }
@@ -160,27 +211,43 @@ public class BookingService {
         Booking booking = bookingRepository.findById(bookingId)
                 .orElseThrow(() -> ApiException.notFound("Không tìm thấy booking"));
 
-        if (booking.getStatus() != BookingStatus.PENDING) {
+        if (booking.getStatus() == BookingStatus.CONFIRMED) {
+            return booking;
+        }
+
+        if (booking.getStatus() != BookingStatus.PENDING && booking.getStatus() != BookingStatus.EXPIRED) {
             throw ApiException.badRequest("Booking đang ở trạng thái " + booking.getStatus() + ", không thể xác nhận");
         }
 
-        Instant now = Instant.now();
+        String customerId = booking.getUser().getId().toString();
 
-        for (BookingSeat bookingSeat : booking.getSeats()) {
-            FlightSeat seat = flightSeatRepository
-                    .findByIdForUpdate(bookingSeat.getFlightSeat().getId())
-                    .orElseThrow(() -> ApiException.notFound("Không tìm thấy ghế"));
+        List<UUID> seatIds = booking.getSeats().stream()
+                .map(bs -> bs.getFlightSeat().getId())
+                .toList();
 
-            boolean seatIsStillHeldByCustomer =
-                    seat.getStatus() == SeatStatus.HELD
-                            && booking.getUser().getId().toString().equals(seat.getHeldBy())
-                            && seat.getHeldUntil() != null
-                            && seat.getHeldUntil().isAfter(now);
+        List<FlightSeat> lockedSeats = flightSeatRepository.findByIdInForUpdate(seatIds);
 
-            if (!seatIsStillHeldByCustomer) {
-                throw ApiException.badRequest("Ghế " + seat.getSeatNumber() + " đã hết thời gian giữ chỗ");
+        for (FlightSeat seat : lockedSeats) {
+            boolean heldByThisCustomer = seat.getStatus() == SeatStatus.HELD
+                    && customerId.equals(seat.getHeldBy());
+            boolean releasedAndStillAvailable = seat.getStatus() == SeatStatus.AVAILABLE;
+
+            if (!heldByThisCustomer && !releasedAndStillAvailable) {
+                throw new SeatUnavailableAfterPaymentException(
+                        "Ghế " + seat.getSeatNumber() + " đã hết hạn giữ chỗ và được khách hàng khác đặt"
+                );
             }
+        }
 
+        if (booking.getStatus() == BookingStatus.EXPIRED) {
+            Flight flight = flightRepository.findByIdForUpdate(booking.getFlight().getId()).orElse(null);
+            if (flight != null && flight.getAvailableSeats() != null) {
+                flight.setAvailableSeats(Math.max(0, flight.getAvailableSeats() - lockedSeats.size()));
+                flightRepository.save(flight);
+            }
+        }
+
+        for (FlightSeat seat : lockedSeats) {
             seat.setStatus(SeatStatus.BOOKED);
             seat.setHeldBy(null);
             seat.setHeldUntil(null);
@@ -189,16 +256,15 @@ public class BookingService {
             redisLockService.releaseSeatLock(
                     booking.getFlight().getId().toString(),
                     seat.getId().toString(),
-                    booking.getUser().getId().toString()
+                    customerId
             );
         }
 
         booking.setStatus(BookingStatus.CONFIRMED);
-
         return bookingRepository.save(booking);
     }
 
-    /** Hủy Booking */
+    /** Hủy Booking (Hỗ trợ cả PENDING và CONFIRMED nếu hạng vé cho phép hoàn) */
     @Transactional
     public void cancelBooking(UUID bookingId, String userId) {
         Booking booking = bookingRepository.findById(bookingId)
@@ -208,40 +274,78 @@ public class BookingService {
             throw ApiException.unauthorized("Bạn không có quyền hủy booking này");
         }
 
-        if (booking.getStatus() != BookingStatus.PENDING) {
-            throw ApiException.badRequest("Chỉ có thể hủy booking đang chờ thanh toán");
+        if (booking.getStatus() != BookingStatus.PENDING && booking.getStatus() != BookingStatus.CONFIRMED) {
+            throw ApiException.badRequest("Booking ở trạng thái " + booking.getStatus() + " không thể hủy");
+        }
+
+        boolean wasConfirmed = booking.getStatus() == BookingStatus.CONFIRMED;
+        if (wasConfirmed) {
+            boolean refundable = booking.getSeats().stream()
+                    .allMatch(bs -> bs.getFlightSeat().isAllowRefund());
+            if (!refundable) {
+                throw ApiException.badRequest("Hạng vé Economy không hỗ trợ tự hoàn hủy vé sau khi đã xuất vé.");
+            }
         }
 
         booking.setStatus(BookingStatus.CANCELLED);
 
-        for (BookingSeat bs : booking.getSeats()) {
-            FlightSeat seat = bs.getFlightSeat();
-            seat.setStatus(SeatStatus.AVAILABLE);
-            seat.setHeldBy(null);
-            seat.setHeldUntil(null);
-            flightSeatRepository.save(seat);
+        List<UUID> seatIds = booking.getSeats().stream()
+                .map(bs -> bs.getFlightSeat().getId())
+                .toList();
+        List<FlightSeat> lockedSeats = flightSeatRepository.findByIdInForUpdate(seatIds);
 
+        for (FlightSeat seat : lockedSeats) {
+            if ((seat.getStatus() == SeatStatus.HELD && userId.equals(seat.getHeldBy()))
+                    || (wasConfirmed && seat.getStatus() == SeatStatus.BOOKED)) {
+                seat.setStatus(SeatStatus.AVAILABLE);
+                seat.setHeldBy(null);
+                seat.setHeldUntil(null);
+                flightSeatRepository.save(seat);
+            }
             redisLockService.releaseSeatLock(
                     booking.getFlight().getId().toString(),
                     seat.getId().toString(),
-                    booking.getUser().getId().toString()
+                    userId
             );
         }
 
-        // Khôi phục lại số ghế trống cho Flight
-        Flight flight = booking.getFlight();
+        Flight flight = flightRepository.findByIdForUpdate(booking.getFlight().getId()).orElse(null);
         if (flight != null && flight.getAvailableSeats() != null) {
-            flight.setAvailableSeats(flight.getAvailableSeats() + booking.getSeats().size());
+            int restored = Math.min(flight.getTotalSeats(), flight.getAvailableSeats() + booking.getSeats().size());
+            flight.setAvailableSeats(restored);
             flightRepository.save(flight);
         }
+
+        paymentRepository.findByBookingId(bookingId).ifPresent(payment -> {
+            if (payment.getStatus() == PaymentStatus.PAID) {
+                payment.setStatus(PaymentStatus.REFUND_REQUIRED);
+                paymentRepository.save(payment);
+
+                Transaction refundTxn = new Transaction();
+                refundTxn.setBooking(booking);
+                refundTxn.setAmount(payment.getAmount());
+                refundTxn.setPaymentMethod(payment.getProvider());
+                refundTxn.setStatus(TransactionStatus.REFUND);
+                refundTxn.setGatewayTxnId(payment.getGatewayTransactionId());
+                refundTxn.setRawLog("Khách hàng yêu cầu hủy & hoàn tiền vé PNR " + booking.getPnrCode());
+                transactionRepository.save(refundTxn);
+            } else if (payment.getStatus() == PaymentStatus.PENDING) {
+                payment.setStatus(PaymentStatus.EXPIRED);
+                paymentRepository.save(payment);
+            }
+        });
 
         bookingRepository.save(booking);
     }
 
     @Transactional
     public void releaseSeatHold(String userId, UUID flightId, UUID seatId) {
-        FlightSeat seat = flightSeatRepository.findById(seatId)
+        FlightSeat seat = flightSeatRepository.findByIdForUpdate(seatId)
                 .orElseThrow(() -> ApiException.notFound("Không tìm thấy ghế"));
+
+        if (!seat.getFlight().getId().equals(flightId)) {
+            throw ApiException.badRequest("Ghế không thuộc chuyến bay này");
+        }
 
         if (seat.getStatus() == SeatStatus.HELD && userId.equals(seat.getHeldBy())) {
             seat.setStatus(SeatStatus.AVAILABLE);
@@ -250,6 +354,43 @@ public class BookingService {
             flightSeatRepository.save(seat);
 
             redisLockService.releaseSeatLock(flightId.toString(), seatId.toString(), userId);
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public List<BookingDetailResponse> getUserBookings(String userId) {
+        UUID userUuid = parseUuid(userId, "userId không hợp lệ");
+        return bookingRepository.findByUserIdOrderByCreatedAtDesc(userUuid).stream()
+                .map(b -> new BookingDetailResponse(b, paymentRepository.findByBookingId(b.getId()).orElse(null)))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public BookingDetailResponse lookupBookingByPnr(String pnrCode, String email) {
+        Booking booking = bookingRepository.findByPnrCodeIgnoreCase(pnrCode.trim())
+                .orElseThrow(() -> ApiException.notFound("Không tìm thấy mã đặt chỗ: " + pnrCode));
+
+        if (!booking.getUser().getEmail().equalsIgnoreCase(email.trim())) {
+            throw ApiException.badRequest("Email không khớp với mã đặt chỗ đã nhập");
+        }
+
+        Payment payment = paymentRepository.findByBookingId(booking.getId()).orElse(null);
+        return new BookingDetailResponse(booking, payment);
+    }
+
+    private UUID parseUuid(String raw, String errorMessage) {
+        try {
+            return UUID.fromString(raw);
+        } catch (Exception ex) {
+            throw ApiException.badRequest(errorMessage);
+        }
+    }
+
+    private LocalDate parseDob(String dob) {
+        try {
+            return LocalDate.parse(dob);
+        } catch (DateTimeParseException ex) {
+            throw ApiException.badRequest("Ngày sinh phải theo định dạng YYYY-MM-DD");
         }
     }
 }

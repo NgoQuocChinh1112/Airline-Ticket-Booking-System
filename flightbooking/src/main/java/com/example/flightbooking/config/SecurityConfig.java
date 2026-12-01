@@ -37,21 +37,14 @@ public class SecurityConfig {
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        // Cấp quyền truy cập cho giao diện Frontend và trang lỗi
                         .requestMatchers("/", "/index.html", "/error", "/payment-result.html", "/css/**", "/js/**").permitAll()
-                        // Các API Public
                         .requestMatchers("/auth/**").permitAll()
                         .requestMatchers("/flights/**").permitAll()
-                        .requestMatchers("/payments/vnpay/ipn").permitAll()
-                        // .requestMatchers("/bookings/*/confirm", "/bookings/*/cancel").permitAll()
-                        .requestMatchers("/admin/**").permitAll()
-                        .requestMatchers("/payments/vnpay/status/*").permitAll()
-                        // Mọi API khác đều phải có thẻ JWT
-                        .requestMatchers(
-                            "/swagger-ui/**",
-                            "/swagger-ui.html",
-                            "/v3/api-docs/**"
-                        ).permitAll()
+                        .requestMatchers("/ancillaries/**").permitAll()
+                        .requestMatchers("/bookings/lookup").permitAll()
+                        .requestMatchers("/payments/vnpay/ipn", "/payments/vnpay/status/*").permitAll()
+                        .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
+                        .requestMatchers("/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);

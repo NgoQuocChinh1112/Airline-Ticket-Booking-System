@@ -8,6 +8,7 @@ import java.time.Instant;
 public class FlightSearchResult {
     private String id;
     private String flightNumber;
+    private String airlineName;
     private String sourceCode;
     private String sourceCity;
     private String destCode;
@@ -17,26 +18,12 @@ public class FlightSearchResult {
     private Instant arrivalTime;
     private BigDecimal price;
     private long availableSeats;
-
-    public FlightSearchResult(String id, String flightNumber, String sourceCode, String sourceCity,
-                               String destCode, String destCity, String aircraft,
-                               Instant departureTime, Instant arrivalTime, BigDecimal price, long availableSeats) {
-        this.id = id;
-        this.flightNumber = flightNumber;
-        this.sourceCode = sourceCode;
-        this.sourceCity = sourceCity;
-        this.destCode = destCode;
-        this.destCity = destCity;
-        this.aircraft = aircraft;
-        this.departureTime = departureTime;
-        this.arrivalTime = arrivalTime;
-        this.price = price;
-        this.availableSeats = availableSeats;
-    }
+    private int totalSeats;
 
     public FlightSearchResult(Flight flight, BigDecimal dynamicPrice, long availableSeats) {
         this.id = flight.getId().toString();
         this.flightNumber = flight.getFlightNumber();
+        this.airlineName = flight.getAirlineName();
         this.sourceCode = flight.getSourceAirport().getCode();
         this.sourceCity = flight.getSourceAirport().getCity();
         this.destCode = flight.getDestAirport().getCode();
@@ -46,10 +33,12 @@ public class FlightSearchResult {
         this.arrivalTime = flight.getArrivalTime();
         this.price = dynamicPrice;
         this.availableSeats = availableSeats;
+        this.totalSeats = flight.getTotalSeats() != null ? flight.getTotalSeats() : 60;
     }
 
     public String getId() { return id; }
     public String getFlightNumber() { return flightNumber; }
+    public String getAirlineName() { return airlineName; }
     public String getSourceCode() { return sourceCode; }
     public String getSourceCity() { return sourceCity; }
     public String getDestCode() { return destCode; }
@@ -59,4 +48,5 @@ public class FlightSearchResult {
     public Instant getArrivalTime() { return arrivalTime; }
     public BigDecimal getPrice() { return price; }
     public long getAvailableSeats() { return availableSeats; }
+    public int getTotalSeats() { return totalSeats; }
 }

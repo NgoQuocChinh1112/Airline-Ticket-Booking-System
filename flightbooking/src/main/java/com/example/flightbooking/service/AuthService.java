@@ -3,6 +3,7 @@ package com.example.flightbooking.service;
 import com.example.flightbooking.dto.AuthResponse;
 import com.example.flightbooking.dto.LoginRequest;
 import com.example.flightbooking.dto.RegisterRequest;
+import com.example.flightbooking.entity.Role;
 import com.example.flightbooking.entity.User;
 import com.example.flightbooking.exception.ApiException;
 import com.example.flightbooking.repository.UserRepository;
@@ -32,10 +33,11 @@ public class AuthService {
         user.setEmail(req.getEmail());
         user.setPasswordHash(passwordEncoder.encode(req.getPassword()));
         user.setFullName(req.getFullName());
+        user.setRole(Role.USER);
         user = userRepository.save(user);
 
-        String token = jwtService.generateToken(user.getId().toString(), user.getEmail());
-        return new AuthResponse(token, user.getId().toString(), user.getEmail());
+        String token = jwtService.generateToken(user.getId().toString(), user.getEmail(), user.getRole().name());
+        return new AuthResponse(token, user.getId().toString(), user.getEmail(), user.getFullName(), user.getRole().name());
     }
 
     public AuthResponse login(LoginRequest req) {
@@ -46,7 +48,8 @@ public class AuthService {
             throw ApiException.unauthorized("Email hoặc mật khẩu không đúng");
         }
 
-        String token = jwtService.generateToken(user.getId().toString(), user.getEmail());
-        return new AuthResponse(token, user.getId().toString(), user.getEmail());
+        String roleName = user.getRole() != null ? user.getRole().name() : Role.USER.name();
+        String token = jwtService.generateToken(user.getId().toString(), user.getEmail(), roleName);
+        return new AuthResponse(token, user.getId().toString(), user.getEmail(), user.getFullName(), roleName);
     }
 }
