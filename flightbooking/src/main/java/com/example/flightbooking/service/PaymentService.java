@@ -13,11 +13,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.Map;
-import java.util.Objects;
-import java.util.UUID;
+import java.util.*;
 
 @Service
 public class PaymentService {
@@ -50,6 +48,14 @@ public class PaymentService {
             CreatePaymentRequest request,
             String clientIp
     ) {
+        if (request.getBookingGroupCode() != null && !request.getBookingGroupCode().isBlank()) {
+            return createGroupPayment(userId, request.getBookingGroupCode().trim(), clientIp);
+        }
+
+        if (request.getBookingId() == null || request.getBookingId().isBlank()) {
+            throw ApiException.badRequest("Thiếu bookingId hoặc bookingGroupCode");
+        }
+
         UUID bookingId;
         try {
             bookingId = UUID.fromString(request.getBookingId());
@@ -109,9 +115,54 @@ public class PaymentService {
         payment.setExpiresAt(expiresAt);
         paymentRepository.save(payment);
 
-        // Ghi log khởi tạo giao dịch vào bảng transactions
         saveTransactionLog(booking, payment.getAmount(), "VNPAY", TransactionStatus.INIT, null,
                 "Khởi tạo thanh toán VNPay: " + payment.getPaymentCode());
+
+        String checkoutUrl = vnPayService.createPaymentUrl(payment, clientIp);
+        return new PaymentResponse(payment, checkoutUrl);
+    }
+
+    private PaymentResponse createGroupPayment(String userId, String groupCode, String clientIp) {
+        List<Booking> legs = bookingRepository.findByBookingGroupCodeOrderByCreatedAtAsc(groupCode);
+        if (legs.isEmpty()) {
+            throw ApiException.notFound("Không tìm thấy hồ sơ khứ hồi: " + groupCode);
+        }
+        Booking primary = legs.get(0);
+        if (!primary.getUser().getId().toString().equals(userId)) {
+            throw ApiException.unauthorized("Bạn không có quyền thanh toán hồ sơ này");
+        }
+
+        Payment existing = paymentRepository.findByBookingGroupCode(groupCode).orElse(null);
+        if (existing != null) {
+            if (existing.getStatus() == PaymentStatus.PAID) {
+                return new PaymentResponse(existing);
+            }
+            String checkoutUrl = vnPayService.createPaymentUrl(existing, clientIp);
+            return new PaymentResponse(existing, checkoutUrl);
+        }
+
+        BigDecimal totalGroupAmount = legs.stream()
+                .map(Booking::getTotalPrice)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        Instant earliestExpiry = legs.stream()
+                .flatMap(b -> b.getSeats().stream())
+                .map(s -> s.getFlightSeat().getHeldUntil())
+                .filter(Objects::nonNull)
+                .min(Instant::compareTo)
+                .orElse(Instant.now().plusSeconds(900));
+
+        Payment payment = new Payment();
+        payment.setBooking(primary);
+        payment.setBookingGroupCode(groupCode);
+        payment.setProvider("VNPAY");
+        payment.setAmount(totalGroupAmount);
+        payment.setPaymentCode(generatePaymentCode());
+        payment.setExpiresAt(earliestExpiry);
+        paymentRepository.save(payment);
+
+        saveTransactionLog(primary, totalGroupAmount, "VNPAY", TransactionStatus.INIT, null,
+                "Khởi tạo thanh toán vé khứ hồi nhóm: " + groupCode);
 
         String checkoutUrl = vnPayService.createPaymentUrl(payment, clientIp);
         return new PaymentResponse(payment, checkoutUrl);
@@ -145,7 +196,12 @@ public class PaymentService {
         payment.setPaidAt(Instant.now());
         payment.setGatewayTransactionId(sandboxTxnId);
 
-        bookingService.confirmBooking(payment.getBooking().getId());
+        if (payment.getBookingGroupCode() != null && !payment.getBookingGroupCode().isBlank()) {
+            bookingService.confirmBookingGroup(payment.getBookingGroupCode());
+        } else {
+            bookingService.confirmBooking(payment.getBooking().getId());
+        }
+
         saveTransactionLog(payment.getBooking(), payment.getAmount(), "SANDBOX",
                 TransactionStatus.SUCCESS, sandboxTxnId, "Thanh toán giả lập thành công");
 
@@ -209,7 +265,11 @@ public class PaymentService {
         payment.setPaidAt(Instant.now());
 
         try {
-            bookingService.confirmBooking(payment.getBooking().getId());
+            if (payment.getBookingGroupCode() != null && !payment.getBookingGroupCode().isBlank()) {
+                bookingService.confirmBookingGroup(payment.getBookingGroupCode());
+            } else {
+                bookingService.confirmBooking(payment.getBooking().getId());
+            }
             payment.setStatus(PaymentStatus.PAID);
             paymentRepository.save(payment);
 
@@ -217,7 +277,6 @@ public class PaymentService {
                     TransactionStatus.SUCCESS, transactionNumber, parameters.toString());
 
         } catch (SeatUnavailableAfterPaymentException ex) {
-            // VNPay đã trừ tiền nhưng ghế đã bị người khác đặt mất -> Đánh dấu cần hoàn tiền, KHÔNG rollback!
             log.error("CẢNH BÁO HOÀN TIỀN: Giao dịch {} đã thanh toán thành công nhưng ghế không còn trống: {}",
                     paymentCode, ex.getMessage());
 
@@ -236,7 +295,7 @@ public class PaymentService {
         return ipnResponse("00", "Confirm Success");
     }
 
-    private void saveTransactionLog(Booking booking, java.math.BigDecimal amount, String method,
+    private void saveTransactionLog(Booking booking, BigDecimal amount, String method,
                                     TransactionStatus status, String gatewayTxnId, String rawLog) {
         Transaction txn = new Transaction();
         txn.setBooking(booking);

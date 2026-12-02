@@ -1,7 +1,6 @@
 package com.example.flightbooking.entity;
 
 import jakarta.persistence.*;
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -46,38 +45,39 @@ public class Flight {
     @Column(name = "available_seats", nullable = false)
     private Integer availableSeats = 60;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "operational_status", length = 24)
+    private FlightOperationalStatus operationalStatus = FlightOperationalStatus.SCHEDULED;
+
     public Flight() {}
 
     public UUID getId() { return id; }
     public void setId(UUID id) { this.id = id; }
-
     public String getFlightNumber() { return flightNumber; }
     public void setFlightNumber(String flightNumber) { this.flightNumber = flightNumber; }
-
     public Aircraft getAircraft() { return aircraft; }
     public void setAircraft(Aircraft aircraft) { this.aircraft = aircraft; }
-
     public Airport getSourceAirport() { return sourceAirport; }
     public void setSourceAirport(Airport sourceAirport) { this.sourceAirport = sourceAirport; }
-
     public Airport getDestAirport() { return destAirport; }
     public void setDestAirport(Airport destAirport) { this.destAirport = destAirport; }
-
     public Instant getDepartureTime() { return departureTime; }
     public void setDepartureTime(Instant departureTime) { this.departureTime = departureTime; }
-
     public Instant getArrivalTime() { return arrivalTime; }
     public void setArrivalTime(Instant arrivalTime) { this.arrivalTime = arrivalTime; }
-
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
-
     public String getAirlineName() { return airlineName; }
     public void setAirlineName(String airlineName) { this.airlineName = airlineName; }
-
     public Integer getTotalSeats() { return totalSeats; }
     public void setTotalSeats(Integer totalSeats) { this.totalSeats = totalSeats; }
-
     public Integer getAvailableSeats() { return availableSeats; }
     public void setAvailableSeats(Integer availableSeats) { this.availableSeats = availableSeats; }
+
+    public FlightOperationalStatus getOperationalStatus() {
+        return operationalStatus != null ? operationalStatus : FlightOperationalStatus.SCHEDULED;
+    }
+    public void setOperationalStatus(FlightOperationalStatus operationalStatus) {
+        this.operationalStatus = operationalStatus;
+    }
 }

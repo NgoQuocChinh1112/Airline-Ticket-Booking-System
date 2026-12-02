@@ -17,8 +17,9 @@ public class CreateBookingRequest {
     @Valid
     private List<PassengerDto> passengers;
 
-    // Bổ sung danh sách dịch vụ mua thêm (không bắt buộc @NotEmpty)
     private List<AncillaryRequest> ancillaries;
+
+    private String voucherCode;
 
     public static class AncillaryRequest {
         private String ancillaryItemId;
@@ -30,7 +31,6 @@ public class CreateBookingRequest {
         public void setQuantity(Integer quantity) { this.quantity = quantity; }
     }
 
-    // Getters & Setters
     public String getFlightId() { return flightId; }
     public void setFlightId(String flightId) { this.flightId = flightId; }
     public List<String> getSeatIds() { return seatIds; }
@@ -39,4 +39,6 @@ public class CreateBookingRequest {
     public void setPassengers(List<PassengerDto> passengers) { this.passengers = passengers; }
     public List<AncillaryRequest> getAncillaries() { return ancillaries; }
     public void setAncillaries(List<AncillaryRequest> ancillaries) { this.ancillaries = ancillaries; }
+    public String getVoucherCode() { return voucherCode; }
+    public void setVoucherCode(String voucherCode) { this.voucherCode = voucherCode; }
 }

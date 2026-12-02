@@ -2,7 +2,7 @@ const API_BASE = window.location.origin.startsWith('http')
     ? window.location.origin
     : 'http://localhost:3000';
 
-// ==================== VECTOR ICON LIBRARY (LUCIDE-STYLE SVG) ====================
+// ==================== VECTOR ICON LIBRARY ====================
 const ICONS = {
     plane: '<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>',
     search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
@@ -37,16 +37,33 @@ const state = {
     pendingFlightAfterLogin: null,
     airports: [],
     ancillaries: [],
+
+    // Trip mode & Round-trip state
+    tripType: 'ONE_WAY',
+    rtViewLeg: 'OUTBOUND',
+    rtOutboundFlight: null,
+    rtReturnFlight: null,
+    rtActiveSeatLeg: 'OUTBOUND',
+    rtSeats: { OUTBOUND: [], RETURN: [] },
+    rtPassengers: { OUTBOUND: [], RETURN: [] },
+    rtAncillaries: { OUTBOUND: {}, RETURN: {} },
+
+    // One-way & shared checkout state
     ancillaryQuantities: {},
     rawFlights: [],
     airlineFilter: 'ALL',
     timeFilter: 'ALL',
     selectedFlight: null,
     selectedSeats: [],
+    oneWayPassengers: [],
     seatMapCache: [],
+    appliedVoucher: null,
     holdExpiresAt: null,
     countdownTimer: null,
+
+    // Payment & Booking
     bookingId: null,
+    bookingGroupCode: null,
     pnrCode: null,
     paymentCode: null,
     checkoutUrl: null,
@@ -59,6 +76,14 @@ const TAB_ROUTES = {
     lookup: 'lookupTab',
     'my-bookings': 'myBookingsTab',
     admin: 'adminTab'
+};
+
+const OP_STATUS_LABELS = {
+    SCHEDULED: 'Đúng giờ',
+    BOARDING: 'Đang lên tàu bay',
+    DELAYED: 'Trễ chuyến',
+    DEPARTED: 'Đã cất cánh',
+    CANCELLED: 'Đã hủy'
 };
 
 // ==================== HTTP CLIENT, LOADING & TOAST ====================
@@ -201,9 +226,14 @@ function buildQuickDateChips() {
     ];
 
     const dateInput = document.getElementById('date');
+    const returnInput = document.getElementById('returnDate');
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
     dateInput.value = toLocalDateInput(tomorrow);
+
+    const plusThree = new Date();
+    plusThree.setDate(plusThree.getDate() + 3);
+    if (returnInput) returnInput.value = toLocalDateInput(plusThree);
 
     container.innerHTML = offsets.map(o => {
         const d = new Date();
@@ -233,8 +263,10 @@ function setDefaultAdminDate() {
     if (!el) return;
     const d = new Date();
     d.setDate(d.getDate() + 2);
-    d.setHours(9, 0, 0, 0);
-    el.value = d.toISOString().slice(0, 16);
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    el.value = `${yyyy}-${mm}-${dd}T09:00`;
 }
 
 async function loadReferenceData() {
@@ -372,7 +404,7 @@ async function submitAuth(e) {
             if (state.pendingFlightAfterLogin) {
                 const flight = state.pendingFlightAfterLogin;
                 state.pendingFlightAfterLogin = null;
-                await selectFlight(flight);
+                await handlePostLoginFlightSelection(flight);
             }
         } catch (err) {
             notify(err.message, 'error');
@@ -380,8 +412,54 @@ async function submitAuth(e) {
     });
 }
 
-function logout(showToastMsg = true) {
+async function releaseAbandonedSeatsSilently() {
+    if (!state.token) return;
+    const tasks = [];
+    if (state.tripType === 'ROUND_TRIP') {
+        if (state.rtOutboundFlight) {
+            (state.rtSeats.OUTBOUND || []).forEach(s =>
+                tasks.push(api(`/bookings/${state.rtOutboundFlight.id}/seats/${s.id}/hold`, 'DELETE', null, true).catch(() => {}))
+            );
+        }
+        if (state.rtReturnFlight) {
+            (state.rtSeats.RETURN || []).forEach(s =>
+                tasks.push(api(`/bookings/${state.rtReturnFlight.id}/seats/${s.id}/hold`, 'DELETE', null, true).catch(() => {}))
+            );
+        }
+    } else if (state.selectedFlight && state.selectedSeats.length) {
+        state.selectedSeats.forEach(s =>
+            tasks.push(api(`/bookings/${state.selectedFlight.id}/seats/${s.id}/hold`, 'DELETE', null, true).catch(() => {}))
+        );
+    }
+    if (tasks.length) {
+        await Promise.all(tasks);
+    }
+}
+
+function resetCheckoutWorkspace() {
     stopHoldCountdown();
+    state.selectedSeats = [];
+    state.oneWayPassengers = [];
+    state.ancillaryQuantities = {};
+    state.rtSeats = { OUTBOUND: [], RETURN: [] };
+    state.rtPassengers = { OUTBOUND: [], RETURN: [] };
+    state.rtAncillaries = { OUTBOUND: {}, RETURN: {} };
+    state.appliedVoucher = null;
+    state.bookingId = null;
+    state.bookingGroupCode = null;
+    state.pnrCode = null;
+    state.paymentCode = null;
+    state.checkoutUrl = null;
+    clearVoucherUI();
+    document.getElementById('paymentSection')?.classList.add('hidden');
+}
+
+function logout(showToastMsg = true) {
+    releaseAbandonedSeatsSilently();
+    resetCheckoutWorkspace();
+    state.selectedFlight = null;
+    state.rtOutboundFlight = null;
+    state.rtReturnFlight = null;
     state.token = null;
     state.user = null;
     localStorage.removeItem('sb_token');
@@ -389,6 +467,60 @@ function logout(showToastMsg = true) {
     renderAuthHeader();
     switchTab('bookingTab');
     if (showToastMsg) notify('Bạn đã đăng xuất khỏi hệ thống.', 'info');
+}
+
+// ==================== TRIP TYPE (ONE-WAY vs ROUND-TRIP) ====================
+async function setTripType(type) {
+    await releaseAbandonedSeatsSilently();
+    resetCheckoutWorkspace();
+
+    state.tripType = type;
+    const isRT = type === 'ROUND_TRIP';
+
+    document.getElementById('modeOneWayBtn').classList.toggle('active', !isRT);
+    document.getElementById('modeRoundTripBtn').classList.toggle('active', isRT);
+    document.getElementById('returnDateGroup').classList.toggle('hidden', !isRT);
+    document.getElementById('searchGrid').classList.toggle('round-trip', isRT);
+    document.getElementById('roundTripSelectorBar').classList.toggle('hidden', !isRT);
+    document.getElementById('seatLegSwitchTabs').classList.toggle('hidden', !isRT);
+
+    state.rtViewLeg = 'OUTBOUND';
+    state.rtOutboundFlight = null;
+    state.rtReturnFlight = null;
+    state.selectedFlight = null;
+
+    document.getElementById('seatAndCheckoutSection').classList.add('hidden');
+    updateRoundTripBanner();
+    searchFlights();
+}
+
+function updateRoundTripBanner() {
+    if (state.tripType !== 'ROUND_TRIP') return;
+    const out = state.rtOutboundFlight;
+    const ret = state.rtReturnFlight;
+    const summaryEl = document.getElementById('rtSummaryText');
+    const proceedBtn = document.getElementById('rtProceedSeatsBtn');
+
+    const outLabel = out ? `${out.flightNumber} (${out.sourceCode}→${out.destCode})` : 'Chưa chọn';
+    const retLabel = ret ? `${ret.flightNumber} (${ret.sourceCode}→${ret.destCode})` : 'Chưa chọn';
+    summaryEl.innerHTML = `Chiều đi: <span style="color:#38BDF8;">${outLabel}</span> &nbsp;|&nbsp; Chiều về: <span style="color:#FCD34D;">${retLabel}</span>`;
+
+    document.getElementById('rtViewOutboundBtn').className = state.rtViewLeg === 'OUTBOUND' ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+    document.getElementById('rtViewReturnBtn').className = state.rtViewLeg === 'RETURN' ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+    proceedBtn.classList.toggle('hidden', !(out && ret));
+}
+
+async function switchRoundTripLegView(leg) {
+    state.rtViewLeg = leg;
+    updateRoundTripBanner();
+    await searchFlights();
+}
+
+function quickSearchRoute(srcCode, dstCode) {
+    document.getElementById('source').value = srcCode;
+    document.getElementById('dest').value = dstCode;
+    document.querySelector('.search-widget').scrollIntoView({ behavior: 'smooth' });
+    searchFlights();
 }
 
 // ==================== FLIGHT SEARCH & FILTERS ====================
@@ -423,15 +555,25 @@ function renderFlightSkeletons() {
 }
 
 async function searchFlights(btnEl = null) {
-    const src = document.getElementById('source').value;
-    const dst = document.getElementById('dest').value;
-    const date = document.getElementById('date').value;
+    let src = document.getElementById('source').value;
+    let dst = document.getElementById('dest').value;
+    let date = document.getElementById('date').value;
     const sortBy = document.getElementById('sortBy').value;
 
     if (!src || !dst || !date) return;
     if (src === dst) {
         notify('Sân bay đi và sân bay đến không được trùng nhau.', 'warning');
         return;
+    }
+
+    if (state.tripType === 'ROUND_TRIP' && state.rtViewLeg === 'RETURN') {
+        const retDate = document.getElementById('returnDate').value;
+        if (!retDate) {
+            notify('Vui lòng chọn Ngày về cho hành trình khứ hồi.', 'warning');
+            return;
+        }
+        [src, dst] = [dst, src];
+        date = retDate;
     }
 
     renderFlightSkeletons();
@@ -455,7 +597,7 @@ function renderFilterToolbar() {
     const airlineContainer = document.getElementById('airlineFilters');
     airlineContainer.innerHTML = airlines.map(a => `
         <button type="button" class="filter-pill ${state.airlineFilter === a ? 'active' : ''}"
-                onclick="setAirlineFilter('${a}')">
+                onclick="setAirlineFilter('${a.replace(/'/g, "\\'")}')">
             ${a === 'ALL' ? 'Tất cả hãng bay' : a}
         </button>
     `).join('');
@@ -490,7 +632,10 @@ function renderFilteredFlights() {
         return true;
     });
 
-    countEl.textContent = `Hiển thị ${filtered.length} / ${state.rawFlights.length} chuyến bay khả dụng`;
+    const legHint = state.tripType === 'ROUND_TRIP'
+        ? (state.rtViewLeg === 'OUTBOUND' ? ' (Chiều đi)' : ' (Chiều về)')
+        : '';
+    countEl.textContent = `Hiển thị ${filtered.length} / ${state.rawFlights.length} chuyến bay khả dụng${legHint}`;
 
     if (!filtered.length) {
         listEl.innerHTML = `
@@ -515,7 +660,14 @@ function renderFilteredFlights() {
         if (f.airlineName.toLowerCase().includes('vietjet')) dotClass = 'vietjet';
         else if (f.airlineName.toLowerCase().includes('bamboo')) dotClass = 'bamboo';
 
-        const encodedFlight = encodeURIComponent(JSON.stringify(f));
+        const opStatus = f.operationalStatus || 'SCHEDULED';
+        const isClosed = opStatus === 'CANCELLED' || opStatus === 'DEPARTED';
+        const encodedFlight = encodeURIComponent(JSON.stringify(f)).replace(/'/g, '%27');
+
+        let btnLabel = `Chọn Chuyến ${svg('arrowRight', 'icon-sm')}`;
+        if (state.tripType === 'ROUND_TRIP') {
+            btnLabel = state.rtViewLeg === 'OUTBOUND' ? 'Chọn Chiều Đi' : 'Chọn Chiều Về';
+        }
 
         return `
             <div class="flight-card">
@@ -523,6 +675,7 @@ function renderFilteredFlights() {
                     <div class="airline-badge">
                         <span class="airline-dot ${dotClass}"></span>
                         <span>${f.airlineName}</span>
+                        <span class="op-badge op-${opStatus}">${OP_STATUS_LABELS[opStatus] || opStatus}</span>
                     </div>
                     <div style="font-size:12.5px; color:var(--muted);">
                         Số hiệu: <b class="mono" style="color:var(--text)">${f.flightNumber}</b> • ${f.aircraft}
@@ -553,8 +706,8 @@ function renderFilteredFlights() {
                 <div class="price-action-box">
                     <div style="font-size:11px; color:var(--muted); font-weight:700;">GIÁ KHỞI ĐIỂM / KHÁCH</div>
                     <div class="price-amount">${formatVND(f.price)}</div>
-                    <button type="button" class="btn btn-primary btn-sm" onclick="handleSelectFlight('${encodedFlight}')">
-                        Chọn Chuyến ${svg('arrowRight', 'icon-sm')}
+                    <button type="button" class="btn btn-primary btn-sm" ${isClosed ? 'disabled' : ''} onclick="handleSelectFlight('${encodedFlight}')">
+                        ${isClosed ? 'Ngừng nhận chỗ' : btnLabel}
                     </button>
                 </div>
             </div>
@@ -570,20 +723,75 @@ async function handleSelectFlight(encodedFlight) {
         notify('Vui lòng đăng nhập để chọn ghế và giữ chỗ trong 15 phút.', 'info');
         return;
     }
+    await handlePostLoginFlightSelection(flight);
+}
+
+async function handlePostLoginFlightSelection(flight) {
+    if (state.tripType === 'ROUND_TRIP') {
+        if (state.rtViewLeg === 'OUTBOUND') {
+            state.rtOutboundFlight = flight;
+            updateRoundTripBanner();
+            notify(`Đã chọn chiều đi ${flight.flightNumber}. Mời bạn chọn chuyến chiều về!`, 'success');
+            await switchRoundTripLegView('RETURN');
+        } else {
+            state.rtReturnFlight = flight;
+            updateRoundTripBanner();
+            notify(`Đã chọn chiều về ${flight.flightNumber}. Đang mở sơ đồ ghế 2 chặng...`, 'success');
+            await proceedToRoundTripSeats();
+        }
+        return;
+    }
     await selectFlight(flight);
 }
 
-async function selectFlight(flight) {
-    stopHoldCountdown();
+async function proceedToRoundTripSeats() {
+    if (!state.rtOutboundFlight || !state.rtReturnFlight) {
+        notify('Vui lòng chọn đầy đủ cả Chiều đi và Chiều về.', 'warning');
+        return;
+    }
+    await releaseAbandonedSeatsSilently();
+    resetCheckoutWorkspace();
+
+    document.getElementById('seatAndCheckoutSection').classList.remove('hidden');
+    updateStepper(2);
+
+    await switchActiveSeatLeg('OUTBOUND');
+    document.getElementById('seatAndCheckoutSection').scrollIntoView({ behavior: 'smooth' });
+}
+
+async function switchActiveSeatLeg(leg) {
+    if (state.tripType === 'ROUND_TRIP' && state.selectedSeats.length > 0) {
+        state.rtPassengers[state.rtActiveSeatLeg] = collectCurrentLegPassengers(false);
+    }
+
+    state.rtActiveSeatLeg = leg;
+    const flight = leg === 'OUTBOUND' ? state.rtOutboundFlight : state.rtReturnFlight;
     state.selectedFlight = flight;
-    state.selectedSeats = [];
-    state.ancillaryQuantities = {};
+    state.selectedSeats = state.rtSeats[leg];
+    state.ancillaryQuantities = state.rtAncillaries[leg];
+
+    document.getElementById('seatTabOutboundBtn').className = leg === 'OUTBOUND' ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+    document.getElementById('seatTabReturnBtn').className = leg === 'RETURN' ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+
+    const prefix = leg === 'OUTBOUND' ? '[CHIỀU ĐI] ' : '[CHIỀU VỀ] ';
+    document.getElementById('selectedFlightHeader').innerHTML =
+        `${prefix}<span class="mono">${flight.flightNumber}</span> • ${flight.sourceCode} → ${flight.destCode} (${flight.airlineName})`;
+
+    renderAncillaries();
+    renderPassengerForm();
+    await loadSeatMap();
+}
+
+async function selectFlight(flight) {
+    await releaseAbandonedSeatsSilently();
+    resetCheckoutWorkspace();
+
+    state.selectedFlight = flight;
 
     document.getElementById('selectedFlightHeader').innerHTML =
         `<span class="mono">${flight.flightNumber}</span> • ${flight.sourceCode} → ${flight.destCode} (${flight.airlineName})`;
 
     document.getElementById('seatAndCheckoutSection').classList.remove('hidden');
-    document.getElementById('paymentSection').classList.add('hidden');
     updateStepper(2);
 
     renderAncillaries();
@@ -593,7 +801,7 @@ async function selectFlight(flight) {
     document.getElementById('seatAndCheckoutSection').scrollIntoView({ behavior: 'smooth' });
 }
 
-// ==================== SEAT MAP (SMOOTH IN-PLACE UPDATE & AIRCRAFT ZONES) ====================
+// ==================== SEAT MAP ====================
 async function loadSeatMap() {
     const cabin = document.getElementById('seatCabin');
     cabin.innerHTML = '<div style="text-align:center; padding:32px; color:var(--muted); font-size:13px;">Đang đồng bộ sơ đồ ghế...</div>';
@@ -696,19 +904,52 @@ function inspectSeat(seatId) {
     `;
 }
 
+function saveCurrentLegPassengerDraft() {
+    if (!state.selectedSeats.length) return;
+    const draft = collectCurrentLegPassengers(false);
+    if (state.tripType === 'ROUND_TRIP') {
+        state.rtPassengers[state.rtActiveSeatLeg] = draft;
+    } else {
+        state.oneWayPassengers = draft;
+    }
+}
+
 async function onSeatClick(seatId) {
     const s = state.seatMapCache.find(item => item.id === seatId);
     if (!s) return;
     inspectSeat(seatId);
 
-    const alreadySelected = state.selectedSeats.some(sel => sel.id === seatId);
-    if (alreadySelected) {
+    saveCurrentLegPassengerDraft();
+
+    const alreadySelectedIdx = state.selectedSeats.findIndex(sel => sel.id === seatId);
+    if (alreadySelectedIdx !== -1) {
         try {
             await api(`/bookings/${state.selectedFlight.id}/seats/${seatId}/hold`, 'DELETE', null, true);
-            state.selectedSeats = state.selectedSeats.filter(item => item.id !== seatId);
+
+            if (state.tripType === 'ROUND_TRIP') {
+                state.rtPassengers[state.rtActiveSeatLeg].splice(alreadySelectedIdx, 1);
+            } else {
+                state.oneWayPassengers.splice(alreadySelectedIdx, 1);
+            }
+
+            const updated = state.selectedSeats.filter(item => item.id !== seatId);
+            state.selectedSeats = updated;
+            if (state.tripType === 'ROUND_TRIP') {
+                state.rtSeats[state.rtActiveSeatLeg] = updated;
+            }
             syncSeatNodeVisual(seatId, 'AVAILABLE', false);
 
-            if (state.selectedSeats.length === 0) {
+            // Nếu đã tạo đơn trước đó mà đổi ghế thì ẩn khung thanh toán cũ
+            state.bookingId = null;
+            state.bookingGroupCode = null;
+            state.paymentCode = null;
+            document.getElementById('paymentSection').classList.add('hidden');
+
+            const totalSelectedCount = state.tripType === 'ROUND_TRIP'
+                ? state.rtSeats.OUTBOUND.length + state.rtSeats.RETURN.length
+                : state.selectedSeats.length;
+
+            if (totalSelectedCount === 0) {
                 stopHoldCountdown();
                 updateStepper(2);
             }
@@ -731,20 +972,28 @@ async function onSeatClick(seatId) {
             seatId: s.id
         }, true);
 
-        state.selectedSeats.push({
+        const seatObj = {
             id: s.id,
             seatNumber: s.seatNumber,
             price: Number(s.price),
             seatClass: s.seatClass
-        });
+        };
+        state.selectedSeats.push(seatObj);
+        if (state.tripType === 'ROUND_TRIP') {
+            state.rtSeats[state.rtActiveSeatLeg] = state.selectedSeats;
+        }
         syncSeatNodeVisual(seatId, 'HELD', true);
 
-        if (!state.holdExpiresAt) {
-            const expiry = heldSeat?.heldUntil
-                ? new Date(heldSeat.heldUntil).getTime()
-                : Date.now() + 15 * 60 * 1000;
-            startHoldCountdown(expiry);
-        }
+        // Ẩn khung thanh toán cũ nếu người dùng chọn thêm ghế sau khi đã bấm tạo đơn
+        state.bookingId = null;
+        state.bookingGroupCode = null;
+        state.paymentCode = null;
+        document.getElementById('paymentSection').classList.add('hidden');
+
+        const expiry = heldSeat?.heldUntil
+            ? new Date(heldSeat.heldUntil).getTime()
+            : Date.now() + 15 * 60 * 1000;
+        startHoldCountdown(expiry);
 
         updateStepper(3);
         notify(`Đã khóa giữ ghế ${s.seatNumber} (${s.seatClass}) trong 15 phút.`, 'success');
@@ -771,8 +1020,7 @@ function startHoldCountdown(expiresAtMs) {
         else if (diff <= 180) banner.classList.add('warning');
 
         if (diff === 0) {
-            stopHoldCountdown();
-            state.selectedSeats = [];
+            resetCheckoutWorkspace();
             renderPassengerForm();
             loadSeatMap();
             notify('Hết thời gian giữ ghế 15 phút. Vui lòng chọn lại ghế!', 'error');
@@ -792,7 +1040,7 @@ function stopHoldCountdown() {
     document.getElementById('holdCountdownBanner')?.classList.add('hidden');
 }
 
-// ==================== PASSENGERS, ANCILLARIES & INVOICE ====================
+// ==================== PASSENGERS, ANCILLARIES, VOUCHER & INVOICE ====================
 function renderAncillaries() {
     const container = document.getElementById('ancillariesList');
     if (!container) return;
@@ -824,7 +1072,23 @@ function renderAncillaries() {
 function updateAncillaryQty(itemId, delta) {
     const next = Math.max(0, (state.ancillaryQuantities[itemId] || 0) + delta);
     state.ancillaryQuantities[itemId] = next;
+    if (state.tripType === 'ROUND_TRIP') {
+        state.rtAncillaries[state.rtActiveSeatLeg] = state.ancillaryQuantities;
+    }
     renderAncillaries();
+}
+
+function autoFillPassengerFromProfile() {
+    if (!state.selectedSeats.length) {
+        notify('Hãy chọn ít nhất 1 ghế trước khi điền thông tin hành khách.', 'warning');
+        return;
+    }
+    const firstNameInput = document.querySelector('[data-pax="fullName"][data-idx="0"]');
+    if (firstNameInput && state.user?.fullName) {
+        firstNameInput.value = state.user.fullName;
+        saveCurrentLegPassengerDraft();
+        notify('Đã điền họ tên từ hồ sơ tài khoản.', 'success');
+    }
 }
 
 function renderPassengerForm() {
@@ -839,51 +1103,223 @@ function renderPassengerForm() {
         return;
     }
 
-    container.innerHTML = state.selectedSeats.map((s, idx) => `
-        <div class="passenger-card">
-            <div class="passenger-card-head">
-                <span>Hành khách #${idx + 1} • Ghế <b class="mono">${s.seatNumber}</b> (${s.seatClass})</span>
-                <span class="mono">${formatVND(s.price)}</span>
+    const savedPax = state.tripType === 'ROUND_TRIP'
+        ? (state.rtPassengers[state.rtActiveSeatLeg] || [])
+        : (state.oneWayPassengers || []);
+    const fallbackPax = state.tripType === 'ROUND_TRIP' && state.rtActiveSeatLeg === 'RETURN'
+        ? (state.rtPassengers.OUTBOUND || [])
+        : [];
+
+    container.innerHTML = state.selectedSeats.map((s, idx) => {
+        const existing = savedPax[idx] || fallbackPax[idx];
+        const defaultName = existing?.fullName || (idx === 0 && state.user?.fullName ? state.user.fullName : 'NGUYEN VAN AN');
+        const defaultPass = existing?.passportNumber || `0010950088${idx + 1}`;
+        const defaultDob = existing?.dob || '1995-05-15';
+
+        return `
+            <div class="passenger-card">
+                <div class="passenger-card-head">
+                    <span>Hành khách #${idx + 1} • Ghế <b class="mono">${s.seatNumber}</b> (${s.seatClass})</span>
+                    <span class="mono">${formatVND(s.price)}</span>
+                </div>
+                <div class="passenger-inputs">
+                    <input placeholder="Họ và tên" data-pax="fullName" data-idx="${idx}" value="${defaultName}">
+                    <input placeholder="Số CCCD / Hộ chiếu" data-pax="passport" data-idx="${idx}" value="${defaultPass}">
+                    <input type="date" data-pax="dob" data-idx="${idx}" value="${defaultDob}">
+                </div>
             </div>
-            <div class="passenger-inputs">
-                <input placeholder="Họ và tên (in hoa không dấu)" data-pax="fullName" data-idx="${idx}"
-                       value="${idx === 0 && state.user?.fullName ? state.user.fullName : 'NGUYEN VAN AN'}">
-                <input placeholder="Số CCCD / Hộ chiếu" data-pax="passport" data-idx="${idx}"
-                       value="0010950088${idx + 1}">
-                <input type="date" data-pax="dob" data-idx="${idx}" value="1995-05-15">
-            </div>
-        </div>
-    `).join('');
+        `;
+    }).join('');
 
     recalcInvoice();
 }
 
-function recalcInvoice() {
-    const seatSubtotal = state.selectedSeats.reduce((sum, s) => sum + s.price, 0);
-    const ancSubtotal = state.ancillaries.reduce((sum, item) => {
-        return sum + (state.ancillaryQuantities[item.id] || 0) * Number(item.price);
-    }, 0);
+function collectCurrentLegPassengers(validate = true) {
+    const list = state.selectedSeats.map((_, idx) => ({
+        fullName: document.querySelector(`[data-pax="fullName"][data-idx="${idx}"]`)?.value.trim() || '',
+        passportNumber: document.querySelector(`[data-pax="passport"][data-idx="${idx}"]`)?.value.trim() || '',
+        dob: document.querySelector(`[data-pax="dob"][data-idx="${idx}"]`)?.value || ''
+    }));
+    if (validate && list.some(p => !p.fullName || !p.passportNumber || !p.dob)) {
+        return null;
+    }
+    return list;
+}
 
-    document.getElementById('seatCountLabel').textContent = state.selectedSeats.length;
+function getGrossOrderTotals() {
+    if (state.tripType === 'ROUND_TRIP') {
+        const outSeats = state.rtSeats.OUTBOUND || [];
+        const retSeats = state.rtSeats.RETURN || [];
+        const totalSeatCount = outSeats.length + retSeats.length;
+        const seatSubtotal = [...outSeats, ...retSeats].reduce((sum, s) => sum + s.price, 0);
+
+        const calcAnc = (qtyMap) => state.ancillaries.reduce((sum, item) => sum + (qtyMap[item.id] || 0) * Number(item.price), 0);
+        const ancSubtotal = calcAnc(state.rtAncillaries.OUTBOUND || {}) + calcAnc(state.rtAncillaries.RETURN || {});
+        return { totalSeatCount, seatSubtotal, ancSubtotal, grossTotal: seatSubtotal + ancSubtotal };
+    }
+
+    const totalSeatCount = state.selectedSeats.length;
+    const seatSubtotal = state.selectedSeats.reduce((sum, s) => sum + s.price, 0);
+    const ancSubtotal = state.ancillaries.reduce((sum, item) => sum + (state.ancillaryQuantities[item.id] || 0) * Number(item.price), 0);
+    return { totalSeatCount, seatSubtotal, ancSubtotal, grossTotal: seatSubtotal + ancSubtotal };
+}
+
+function clearVoucherUI() {
+    const input = document.getElementById('voucherInput');
+    const feedback = document.getElementById('voucherFeedback');
+    const discountRow = document.getElementById('discountInvoiceRow');
+    if (input) input.value = '';
+    if (feedback) feedback.textContent = '';
+    if (discountRow) discountRow.style.display = 'none';
+}
+
+async function applyVoucherCode() {
+    const code = document.getElementById('voucherInput').value.trim().toUpperCase();
+    const feedback = document.getElementById('voucherFeedback');
+    const { grossTotal } = getGrossOrderTotals();
+
+    if (!code) {
+        state.appliedVoucher = null;
+        feedback.style.color = 'var(--danger)';
+        feedback.textContent = 'Vui lòng nhập mã giảm giá.';
+        recalcInvoice();
+        return;
+    }
+    if (grossTotal <= 0) {
+        feedback.style.color = 'var(--warning)';
+        feedback.textContent = 'Vui lòng chọn ghế trước khi áp dụng mã giảm giá.';
+        return;
+    }
+
+    try {
+        const res = await api(`/vouchers/validate?code=${encodeURIComponent(code)}&orderAmount=${grossTotal}`);
+        state.appliedVoucher = {
+            code: res.code,
+            discountAmount: Number(res.discountAmount || 0),
+            description: res.description
+        };
+        feedback.style.color = 'var(--success)';
+        feedback.textContent = `✓ Đã áp dụng ${res.code}: ${res.description} (-${formatVND(res.discountAmount)})`;
+        recalcInvoice();
+    } catch (err) {
+        state.appliedVoucher = null;
+        feedback.style.color = 'var(--danger)';
+        feedback.textContent = err.message;
+        recalcInvoice();
+    }
+}
+
+function recalcInvoice() {
+    const { totalSeatCount, seatSubtotal, ancSubtotal, grossTotal } = getGrossOrderTotals();
+    const discount = state.appliedVoucher ? Math.min(grossTotal, state.appliedVoucher.discountAmount) : 0;
+
+    document.getElementById('seatCountLabel').textContent = totalSeatCount;
     document.getElementById('seatSubtotalText').textContent = formatVND(seatSubtotal);
     document.getElementById('ancSubtotalText').textContent = formatVND(ancSubtotal);
-    document.getElementById('grandTotalText').textContent = formatVND(seatSubtotal + ancSubtotal);
+
+    const discountRow = document.getElementById('discountInvoiceRow');
+    if (discount > 0 && state.appliedVoucher) {
+        discountRow.style.display = 'flex';
+        document.getElementById('appliedVoucherLabel').textContent = state.appliedVoucher.code;
+        document.getElementById('discountAmountText').textContent = '-' + formatVND(discount);
+    } else {
+        discountRow.style.display = 'none';
+    }
+
+    document.getElementById('grandTotalText').textContent = formatVND(Math.max(0, grossTotal - discount));
 }
 
 // ==================== BOOKING & PAYMENT ====================
 async function createBooking(btnEl) {
+    const voucherCode = state.appliedVoucher ? state.appliedVoucher.code : null;
+
+    if (state.tripType === 'ROUND_TRIP') {
+        state.rtPassengers[state.rtActiveSeatLeg] = collectCurrentLegPassengers(false);
+        const outSeats = state.rtSeats.OUTBOUND || [];
+        const retSeats = state.rtSeats.RETURN || [];
+
+        if (!outSeats.length || !retSeats.length) {
+            notify('Vui lòng chọn ít nhất 1 ghế cho cả Chiều đi và Chiều về.', 'warning');
+            return;
+        }
+
+        const outPax = state.rtPassengers.OUTBOUND.length === outSeats.length
+            ? state.rtPassengers.OUTBOUND
+            : outSeats.map((_, i) => ({
+                fullName: state.user?.fullName || 'NGUYEN VAN AN',
+                passportNumber: `0010950088${i + 1}`,
+                dob: '1995-05-15'
+            }));
+
+        const retPax = state.rtPassengers.RETURN.length === retSeats.length
+            ? state.rtPassengers.RETURN
+            : retSeats.map((_, i) => outPax[i] || ({
+                fullName: state.user?.fullName || 'NGUYEN VAN AN',
+                passportNumber: `0010950088${i + 1}`,
+                dob: '1995-05-15'
+            }));
+
+        if (outPax.some(p => !p.fullName || !p.passportNumber || !p.dob)
+                || retPax.some(p => !p.fullName || !p.passportNumber || !p.dob)) {
+            notify('Vui lòng điền đầy đủ họ tên, số giấy tờ và ngày sinh hành khách cho cả 2 chặng.', 'warning');
+            return;
+        }
+
+        const formatAnc = (map) => Object.entries(map || {})
+            .filter(([_, q]) => q > 0)
+            .map(([ancillaryItemId, quantity]) => ({ ancillaryItemId, quantity }));
+
+        await withButtonLoading(btnEl, async () => {
+            try {
+                const rtRes = await api('/bookings/round-trip', 'POST', {
+                    outbound: {
+                        flightId: state.rtOutboundFlight.id,
+                        seatIds: outSeats.map(s => s.id),
+                        passengers: outPax,
+                        ancillaries: formatAnc(state.rtAncillaries.OUTBOUND)
+                    },
+                    returnLeg: {
+                        flightId: state.rtReturnFlight.id,
+                        seatIds: retSeats.map(s => s.id),
+                        passengers: retPax,
+                        ancillaries: formatAnc(state.rtAncillaries.RETURN)
+                    },
+                    voucherCode
+                }, true);
+
+                const payment = await api('/payments', 'POST', {
+                    bookingGroupCode: rtRes.bookingGroupCode
+                }, true);
+
+                state.bookingId = rtRes.outbound.id;
+                state.bookingGroupCode = rtRes.bookingGroupCode;
+                state.pnrCode = `${rtRes.outbound.pnrCode} & ${rtRes.returnLeg.pnrCode}`;
+                state.paymentCode = payment.paymentCode;
+                state.checkoutUrl = payment.checkoutUrl;
+
+                document.getElementById('payPnrText').textContent = `${rtRes.bookingGroupCode} (${state.pnrCode})`;
+                document.getElementById('payCodeText').textContent = payment.paymentCode;
+                document.getElementById('payAmountText').textContent = formatVND(rtRes.combinedTotalPrice);
+
+                document.getElementById('paymentSection').classList.remove('hidden');
+                updateStepper(4);
+                notify(`Đã tạo hồ sơ khứ hồi ${rtRes.bookingGroupCode}! Vui lòng hoàn tất thanh toán.`, 'success');
+                document.getElementById('paymentSection').scrollIntoView({ behavior: 'smooth' });
+            } catch (err) {
+                notify(err.message, 'error');
+            }
+        });
+        return;
+    }
+
+    // ONE-WAY BOOKING
     if (!state.selectedSeats.length) {
         notify('Vui lòng chọn ít nhất 1 ghế trước khi tạo đơn.', 'warning');
         return;
     }
 
-    const passengers = state.selectedSeats.map((_, idx) => ({
-        fullName: document.querySelector(`[data-pax="fullName"][data-idx="${idx}"]`).value.trim(),
-        passportNumber: document.querySelector(`[data-pax="passport"][data-idx="${idx}"]`).value.trim(),
-        dob: document.querySelector(`[data-pax="dob"][data-idx="${idx}"]`).value
-    }));
-
-    if (passengers.some(p => !p.fullName || !p.passportNumber || !p.dob)) {
+    const passengers = collectCurrentLegPassengers(true);
+    if (!passengers) {
         notify('Vui lòng điền đầy đủ họ tên, số giấy tờ và ngày sinh của tất cả hành khách.', 'warning');
         return;
     }
@@ -898,12 +1334,14 @@ async function createBooking(btnEl) {
                 flightId: state.selectedFlight.id,
                 seatIds: state.selectedSeats.map(s => s.id),
                 passengers,
-                ancillaries
+                ancillaries,
+                voucherCode
             }, true);
 
             const payment = await api('/payments', 'POST', { bookingId: booking.id }, true);
 
             state.bookingId = booking.id;
+            state.bookingGroupCode = null;
             state.pnrCode = booking.pnrCode;
             state.paymentCode = payment.paymentCode;
             state.checkoutUrl = payment.checkoutUrl;
@@ -934,18 +1372,20 @@ async function completeSandboxPayment(btnEl) {
     if (!state.paymentCode) return;
     await withButtonLoading(btnEl, async () => {
         try {
+            const paidPnr = state.pnrCode;
             await api(`/payments/${encodeURIComponent(state.paymentCode)}/sandbox/complete`, 'POST', null, true);
-            stopHoldCountdown();
-            notify(`Thanh toán thành công! Vé điện tử PNR ${state.pnrCode} đã được phát hành.`, 'success');
+            notify(`Thanh toán thành công! Vé điện tử ${paidPnr} đã được phát hành.`, 'success');
 
-            const pnrToOpen = state.pnrCode;
-            state.selectedSeats = [];
+            const firstPnr = (paidPnr || '').split('&')[0].trim();
+            resetCheckoutWorkspace();
+            updateStepper(1);
+            renderAncillaries();
             renderPassengerForm();
             await loadSeatMap();
             await searchFlights();
 
-            if (pnrToOpen && state.user?.email) {
-                const ticket = await api(`/bookings/lookup?pnr=${encodeURIComponent(pnrToOpen)}&email=${encodeURIComponent(state.user.email)}`);
+            if (firstPnr && state.user?.email) {
+                const ticket = await api(`/bookings/lookup?pnr=${encodeURIComponent(firstPnr)}&email=${encodeURIComponent(state.user.email)}`);
                 openTicketModal(ticket);
             }
         } catch (err) {
@@ -967,10 +1407,9 @@ async function cancelCurrentBooking(btnEl) {
     await withButtonLoading(btnEl, async () => {
         try {
             await api(`/bookings/${state.bookingId}/cancel`, 'POST', null, true);
-            stopHoldCountdown();
-            state.selectedSeats = [];
-            document.getElementById('paymentSection').classList.add('hidden');
+            resetCheckoutWorkspace();
             updateStepper(2);
+            renderAncillaries();
             renderPassengerForm();
             await loadSeatMap();
             await searchFlights();
@@ -981,7 +1420,7 @@ async function cancelCurrentBooking(btnEl) {
     });
 }
 
-// ==================== MY BOOKINGS & PNR LOOKUP ====================
+// ==================== MY BOOKINGS, ONLINE CHECK-IN & PNR LOOKUP ====================
 async function loadMyBookings() {
     const container = document.getElementById('myBookingsList');
     container.innerHTML = '<div class="skeleton-line" style="width:100%; height:90px; margin-bottom:12px;"></div>'.repeat(2);
@@ -994,49 +1433,73 @@ async function loadMyBookings() {
             container.innerHTML = `
                 <div style="text-align:center; padding:40px 20px; color:var(--muted);">
                     <div style="margin-bottom:8px;">${svg('ticket', 'icon-lg')}</div>
-                    <b>Bạn chưa có lịch sử đặt vé nào.</b>
+                    <b>Bạn chưa có đặt chỗ nào đang hoạt động.</b>
                 </div>
             `;
             return;
         }
 
-        container.innerHTML = bookings.map((b, idx) => `
-            <div class="flight-card" style="grid-template-columns: 1.6fr 1fr; align-items:start;">
-                <div>
-                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
-                        <span class="mono" style="background:var(--navy-900); color:#fff; padding:3px 9px; border-radius:6px; font-weight:800; font-size:12px;">
-                            PNR: ${b.pnrCode || 'N/A'}
-                        </span>
-                        <span class="pill pill-${b.status}">${b.status}</span>
-                        <span class="pill pill-${b.paymentStatus || 'PENDING'}">TT: ${b.paymentStatus || 'CHƯA TẠO'}</span>
-                    </div>
-                    <div style="font-size:16px; font-weight:800; color:var(--navy-900);">
-                        [${b.airlineName}] ${b.flightNumber}: ${b.sourceCity} (${b.sourceCode}) → ${b.destCity} (${b.destCode})
-                    </div>
-                    <div style="font-size:13px; color:var(--text-secondary); margin-top:6px;">
-                        Khởi hành: <b>${new Date(b.departureTime).toLocaleString('vi-VN')}</b> • Ghế: <b class="mono">${b.seats.join(', ')}</b>
-                    </div>
-                    <div style="font-size:12.5px; color:var(--muted); margin-top:4px;">
-                        Hành khách: ${b.passengers.join(' | ')}
-                    </div>
-                    ${b.ancillaries?.length ? `<div style="font-size:12px; color:var(--primary-hover); margin-top:4px; font-weight:600;">Dịch vụ: ${b.ancillaries.join(', ')}</div>` : ''}
-                </div>
+        container.innerHTML = bookings.map((b, idx) => {
+            const canCheckIn = b.status === 'CONFIRMED' && !b.checkedIn
+                && b.flightStatus !== 'CANCELLED' && b.flightStatus !== 'DEPARTED';
 
-                <div style="text-align:right; display:flex; flex-direction:column; gap:8px; align-items:flex-end;">
-                    <div class="mono" style="font-size:20px; font-weight:800; color:var(--primary-hover);">${formatVND(b.totalPrice)}</div>
-                    <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
-                        <button type="button" class="btn btn-secondary btn-sm" onclick="openTicketModalByIdx(${idx})">
-                            ${svg('ticket', 'icon-sm')} Thẻ Lên Máy Bay
-                        </button>
-                        ${(b.status === 'PENDING' || (b.status === 'CONFIRMED' && b.allowRefund))
-                            ? `<button type="button" class="btn btn-danger btn-sm" onclick="cancelUserBooking('${b.id}', '${b.pnrCode || ''}', '${b.status}')">Hủy & Hoàn vé</button>`
-                            : ''}
+            return `
+                <div class="flight-card" style="grid-template-columns: 1.6fr 1fr; align-items:start;">
+                    <div>
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+                            <span class="mono" style="background:var(--navy-900); color:#fff; padding:3px 9px; border-radius:6px; font-weight:800; font-size:12px;">
+                                PNR: ${b.pnrCode || 'N/A'}
+                            </span>
+                            ${b.bookingGroupCode ? `<span class="mono" style="background:var(--primary-light); color:var(--primary-hover); padding:3px 8px; border-radius:6px; font-weight:800; font-size:11.5px;">Nhóm: ${b.bookingGroupCode}</span>` : ''}
+                            <span class="pill pill-${b.status}">${b.status}</span>
+                            <span class="pill pill-${b.paymentStatus || 'PENDING'}">TT: ${b.paymentStatus || 'CHƯA TẠO'}</span>
+                            ${b.checkedIn ? `<span class="pill pill-CONFIRMED">✓ ĐÃ CHECK-IN</span>` : ''}
+                        </div>
+                        <div style="font-size:16px; font-weight:800; color:var(--navy-900);">
+                            [${b.airlineName}] ${b.flightNumber}: ${b.sourceCity} (${b.sourceCode}) → ${b.destCity} (${b.destCode})
+                        </div>
+                        <div style="font-size:13px; color:var(--text-secondary); margin-top:6px;">
+                            Khởi hành: <b>${new Date(b.departureTime).toLocaleString('vi-VN')}</b> • Ghế: <b class="mono">${b.seats.join(', ')}</b>
+                        </div>
+                        <div style="font-size:12.5px; color:var(--muted); margin-top:4px;">
+                            Hành khách: ${b.passengers.join(' | ')}
+                        </div>
+                        ${b.ancillaries?.length ? `<div style="font-size:12px; color:var(--primary-hover); margin-top:4px; font-weight:600;">Dịch vụ: ${b.ancillaries.join(', ')}</div>` : ''}
+                        ${b.voucherCode ? `<div style="font-size:12px; color:var(--success); margin-top:4px; font-weight:600;">Đã áp dụng Voucher ${b.voucherCode} (-${formatVND(b.discountAmount)})</div>` : ''}
+                    </div>
+
+                    <div style="text-align:right; display:flex; flex-direction:column; gap:8px; align-items:flex-end;">
+                        <div class="mono" style="font-size:20px; font-weight:800; color:var(--primary-hover);">${formatVND(b.totalPrice)}</div>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
+                            ${canCheckIn
+                                ? `<button type="button" class="btn btn-success btn-sm" onclick="checkInUserBooking('${b.id}', '${b.pnrCode || ''}')">${svg('check', 'icon-sm')} Online Check-in</button>`
+                                : ''}
+                            ${b.status === 'CONFIRMED'
+                                ? `<button type="button" class="btn btn-secondary btn-sm" onclick="openTicketModalByIdx(${idx})">
+                                    ${svg('ticket', 'icon-sm')} Thẻ Lên Máy Bay
+                                </button>`
+                                : ''}
+                            ${(b.status === 'PENDING' || (b.status === 'CONFIRMED' && b.allowRefund))
+                                ? `<button type="button" class="btn btn-danger btn-sm" onclick="cancelUserBooking('${b.id}', '${b.pnrCode || ''}', '${b.status}')">Hủy &amp; Hoàn vé</button>`
+                                : ''}
+                        </div>
                     </div>
                 </div>
-            </div>
-        `).join('');
+            `;
+        }).join('');
     } catch (err) {
         container.innerHTML = `<div style="color:var(--danger);">${err.message}</div>`;
+    }
+}
+
+async function checkInUserBooking(bookingId, pnr) {
+    try {
+        const updated = await api(`/bookings/${bookingId}/check-in`, 'POST', null, true);
+        notify(`Làm thủ tục trực tuyến thành công cho PNR ${pnr}!`, 'success');
+        await loadMyBookings();
+        openTicketModal(updated);
+    } catch (err) {
+        notify(err.message, 'error');
     }
 }
 
@@ -1080,7 +1543,7 @@ async function lookupBooking(e) {
     });
 }
 
-// ==================== IATA BOARDING PASS & REAL QR CODE ====================
+// ==================== IATA BOARDING PASS & QR CODE ====================
 function openTicketModalByIdx(idx) {
     openTicketModal(state.cachedBookings[idx]);
 }
@@ -1094,7 +1557,7 @@ function openTicketModal(b) {
     document.getElementById('bpDestCity').textContent = b.destCity;
     document.getElementById('bpFlightNo').textContent = `${b.flightNumber} • ${b.aircraft}`;
     document.getElementById('bpDeparture').textContent = new Date(b.departureTime).toLocaleString('vi-VN');
-    document.getElementById('bpStatus').textContent = `${b.status} (${b.paymentStatus || 'N/A'})`;
+    document.getElementById('bpStatus').textContent = `${b.status} • ${b.checkedIn ? 'ĐÃ CHECK-IN' : 'CHƯA CHECK-IN'}`;
     document.getElementById('bpPassengers').innerHTML = b.passengers.join('<br>');
     document.getElementById('bpSeats').textContent = b.seats.join(', ');
     document.getElementById('bpTotal').textContent = formatVND(b.totalPrice);
@@ -1102,7 +1565,7 @@ function openTicketModal(b) {
 
     const qrBox = document.getElementById('bpQrCode');
     qrBox.innerHTML = '';
-    const qrPayload = `SKYBOOKING|PNR:${b.pnrCode}|FLT:${b.flightNumber}|${b.sourceCode}-${b.destCode}|SEAT:${b.seats.join(',')}`;
+    const qrPayload = `SKYBOOKING|PNR:${b.pnrCode}|FLT:${b.flightNumber}|${b.sourceCode}-${b.destCode}|SEAT:${b.seats.join(',')}|CI:${b.checkedIn ? 'Y' : 'N'}`;
 
     if (typeof QRCode !== 'undefined') {
         new QRCode(qrBox, {
@@ -1124,13 +1587,24 @@ function closeTicketModal() {
     document.getElementById('ticketModal').classList.add('hidden');
 }
 
-// ==================== ADMIN PORTAL & ANALYTICS ====================
+// ==================== ADMIN PORTAL (5 SECTIONS) ====================
+function switchAdminSection(sectionName) {
+    ['overview', 'flights', 'bookings', 'vouchers', 'audits'].forEach(sec => {
+        document.getElementById('admSec-' + sec)?.classList.add('hidden');
+        document.getElementById('admNav-' + sec)?.classList.remove('active');
+    });
+    document.getElementById('admSec-' + sectionName)?.classList.remove('hidden');
+    document.getElementById('admNav-' + sectionName)?.classList.add('active');
+}
+
 async function loadAdminData() {
     try {
-        const [stats, flights, bookings] = await Promise.all([
+        const [stats, flights, bookings, vouchers, audits] = await Promise.all([
             api('/admin/dashboard', 'GET', null, true),
             api('/admin/flights', 'GET', null, true),
-            api('/admin/bookings', 'GET', null, true)
+            api('/admin/bookings', 'GET', null, true),
+            api('/admin/vouchers', 'GET', null, true),
+            api('/admin/audit-logs', 'GET', null, true)
         ]);
 
         state.adminBookingsCache = bookings;
@@ -1156,23 +1630,34 @@ async function loadAdminData() {
 
         renderAdminAnalytics(bookings, flights);
 
-        document.getElementById('adminFlightsBody').innerHTML = flights.map(f => `
-            <tr>
-                <td><b class="mono">${f.flightNumber}</b></td>
-                <td>${f.airlineName}</td>
-                <td><b>${f.sourceCode}</b> → <b>${f.destCode}</b></td>
-                <td>${new Date(f.departureTime).toLocaleString('vi-VN')}</td>
-                <td class="mono">${f.availableSeats}/${f.totalSeats}</td>
-                <td class="mono"><b>${formatVND(f.price)}</b></td>
-                <td>
-                    <button type="button" class="btn btn-danger btn-sm" onclick="adminDeleteFlight('${f.id}', '${f.flightNumber}')">
-                        ${svg('trash', 'icon-sm')} Xóa
-                    </button>
-                </td>
-            </tr>
-        `).join('');
+        document.getElementById('adminFlightsBody').innerHTML = flights.map(f => {
+            const curStatus = f.operationalStatus || 'SCHEDULED';
+            return `
+                <tr>
+                    <td><b class="mono">${f.flightNumber}</b></td>
+                    <td>${f.airlineName}</td>
+                    <td><b>${f.sourceCode}</b> → <b>${f.destCode}</b></td>
+                    <td>${new Date(f.departureTime).toLocaleString('vi-VN')}</td>
+                    <td class="mono">${f.availableSeats}/${f.totalSeats}</td>
+                    <td>
+                        <select style="padding:6px 10px; font-size:12.5px;" onchange="adminUpdateFlightStatus('${f.id}', this.value)">
+                            ${Object.entries(OP_STATUS_LABELS).map(([k, label]) =>
+                                `<option value="${k}" ${curStatus === k ? 'selected' : ''}>${label} (${k})</option>`
+                            ).join('')}
+                        </select>
+                    </td>
+                    <td>
+                        <button type="button" class="btn btn-danger btn-sm" onclick="adminDeleteFlight('${f.id}', '${f.flightNumber}')">
+                            ${svg('trash', 'icon-sm')} Xóa
+                        </button>
+                    </td>
+                </tr>
+            `;
+        }).join('');
 
         renderAdminBookingsTable(bookings);
+        renderAdminVouchersTable(vouchers || []);
+        renderAdminAuditsTable(audits || []);
     } catch (err) {
         notify('Lỗi tải dữ liệu quản trị: ' + err.message, 'error');
     }
@@ -1238,6 +1723,7 @@ function filterAdminBookings() {
     }
     const filtered = state.adminBookingsCache.filter(b =>
         (b.pnrCode || '').toLowerCase().includes(q) ||
+        (b.bookingGroupCode || '').toLowerCase().includes(q) ||
         (b.userEmail || '').toLowerCase().includes(q) ||
         (b.flightNumber || '').toLowerCase().includes(q)
     );
@@ -1252,7 +1738,10 @@ function renderAdminBookingsTable(list) {
     }
     tbody.innerHTML = list.map(b => `
         <tr>
-            <td><b class="mono">${b.pnrCode || '-'}</b></td>
+            <td>
+                <b class="mono">${b.pnrCode || '-'}</b>
+                ${b.bookingGroupCode ? `<div class="mono" style="font-size:11px; color:var(--primary-hover);">${b.bookingGroupCode}</div>` : ''}
+            </td>
             <td>${b.userEmail}</td>
             <td>${b.flightNumber} (${b.sourceCode}→${b.destCode})</td>
             <td class="mono">${b.seats.join(', ')}</td>
@@ -1266,6 +1755,64 @@ function renderAdminBookingsTable(list) {
             </td>
         </tr>
     `).join('');
+}
+
+function renderAdminVouchersTable(list) {
+    const tbody = document.getElementById('adminVouchersBody');
+    if (!tbody) return;
+    if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:var(--muted);">Chưa có mã giảm giá nào.</td></tr>';
+        return;
+    }
+    tbody.innerHTML = list.map(v => {
+        const discountLabel = v.discountType === 'PERCENT'
+            ? `${v.discountValue}%${v.maxDiscountAmount ? ` (tối đa ${formatVND(v.maxDiscountAmount)})` : ''}`
+            : formatVND(v.discountValue);
+
+        return `
+            <tr>
+                <td><b class="mono">${v.code}</b></td>
+                <td>${v.description}</td>
+                <td class="mono">${discountLabel}</td>
+                <td class="mono">${v.usedCount} / ${v.usageLimit}</td>
+                <td>${new Date(v.expiresAt).toLocaleDateString('vi-VN')}</td>
+                <td><span class="pill ${v.active ? 'pill-CONFIRMED' : 'pill-CANCELLED'}">${v.active ? 'HOẠT ĐỘNG' : 'TẠM NGƯNG'}</span></td>
+                <td>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="adminToggleVoucher('${v.id}')">
+                        ${v.active ? 'Tạm ngưng' : 'Kích hoạt'}
+                    </button>
+                </td>
+            </tr>
+        `;
+    }).join('');
+}
+
+function renderAdminAuditsTable(list) {
+    const tbody = document.getElementById('adminAuditsBody');
+    if (!tbody) return;
+    if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--muted);">Chưa có nhật ký hệ thống.</td></tr>';
+        return;
+    }
+    tbody.innerHTML = list.map(a => `
+        <tr>
+            <td style="white-space:nowrap;">${new Date(a.createdAt).toLocaleString('vi-VN')}</td>
+            <td>${a.actorEmail}</td>
+            <td><span class="mono" style="font-weight:700; color:var(--primary-hover);">${a.action}</span></td>
+            <td><b class="mono">${a.targetCode || '-'}</b></td>
+            <td>${a.details || ''}</td>
+        </tr>
+    `).join('');
+}
+
+async function adminUpdateFlightStatus(flightId, status) {
+    try {
+        await api(`/admin/flights/${flightId}/status`, 'PATCH', { status }, true);
+        notify(`Đã cập nhật trạng thái chuyến bay sang ${OP_STATUS_LABELS[status] || status}.`, 'success');
+        await loadAdminData();
+    } catch (err) {
+        notify(err.message, 'error');
+    }
 }
 
 async function adminCreateFlight(e) {
@@ -1343,6 +1890,41 @@ async function adminApproveRefund(bookingId, pnr) {
     try {
         await api(`/admin/bookings/${bookingId}/refund`, 'POST', null, true);
         notify(`Đã xác nhận hoàn tiền thành công cho PNR ${pnr}!`, 'success');
+        await loadAdminData();
+    } catch (err) {
+        notify(err.message, 'error');
+    }
+}
+
+async function adminCreateVoucher(e) {
+    if (e) e.preventDefault();
+    await withButtonLoading('admCreateVoucherBtn', async () => {
+        try {
+            await api('/admin/vouchers', 'POST', {
+                code: document.getElementById('admVchCode').value.trim(),
+                description: document.getElementById('admVchDesc').value.trim(),
+                discountType: document.getElementById('admVchType').value,
+                discountValue: document.getElementById('admVchVal').value,
+                maxDiscountAmount: document.getElementById('admVchMax').value.trim(),
+                minOrderAmount: document.getElementById('admVchMin').value,
+                usageLimit: document.getElementById('admVchLimit').value,
+                validDays: document.getElementById('admVchDays').value
+            }, true);
+
+            document.getElementById('admVchCode').value = '';
+            document.getElementById('admVchDesc').value = '';
+            notify('Đã phát hành mã khuyến mãi mới!', 'success');
+            await loadAdminData();
+        } catch (err) {
+            notify(err.message, 'error');
+        }
+    });
+}
+
+async function adminToggleVoucher(voucherId) {
+    try {
+        await api(`/admin/vouchers/${voucherId}/toggle`, 'PATCH', null, true);
+        notify('Đã cập nhật trạng thái mã khuyến mãi.', 'success');
         await loadAdminData();
     } catch (err) {
         notify(err.message, 'error');

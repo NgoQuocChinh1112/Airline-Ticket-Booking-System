@@ -14,6 +14,8 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
 
     Optional<Payment> findByBookingId(UUID bookingId);
 
+    Optional<Payment> findByBookingGroupCode(String bookingGroupCode);
+
     Optional<Payment> findByPaymentCode(String paymentCode);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -23,7 +25,5 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
             join fetch b.user
             where p.paymentCode = :paymentCode
             """)
-    Optional<Payment> findByPaymentCodeForUpdate(
-            @Param("paymentCode") String paymentCode
-    );
+    Optional<Payment> findByPaymentCodeForUpdate(@Param("paymentCode") String paymentCode);
 }

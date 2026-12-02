@@ -1,9 +1,6 @@
 package com.example.flightbooking.controller;
 
-import com.example.flightbooking.dto.BookingDetailResponse;
-import com.example.flightbooking.dto.BookingResponse;
-import com.example.flightbooking.dto.CreateBookingRequest;
-import com.example.flightbooking.dto.HoldSeatRequest;
+import com.example.flightbooking.dto.*;
 import com.example.flightbooking.entity.Booking;
 import com.example.flightbooking.entity.FlightSeat;
 import com.example.flightbooking.exception.ApiException;
@@ -50,6 +47,26 @@ public class BookingController {
         String userId = (String) authentication.getPrincipal();
         Booking booking = bookingService.createBooking(userId, req);
         return new BookingResponse(booking);
+    }
+
+    @PostMapping("/round-trip")
+    public RoundTripBookingResponse createRoundTripBooking(
+            Authentication authentication,
+            @Valid @RequestBody CreateRoundTripBookingRequest req) {
+        String userId = (String) authentication.getPrincipal();
+        return bookingService.createRoundTripBooking(userId, req);
+    }
+
+    @PostMapping("/{id}/check-in")
+    public BookingDetailResponse checkInBooking(Authentication authentication, @PathVariable String id) {
+        String userId = (String) authentication.getPrincipal();
+        UUID bookingUuid;
+        try {
+            bookingUuid = UUID.fromString(id);
+        } catch (IllegalArgumentException ex) {
+            throw ApiException.badRequest("bookingId không hợp lệ");
+        }
+        return bookingService.checkInBooking(bookingUuid, userId);
     }
 
     @PostMapping("/{id}/cancel")
