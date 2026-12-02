@@ -203,12 +203,13 @@ public class AdminService {
                 .toList();
     }
 
+    /** Khóa Booking trước Payment, đồng nhất với IPN, Sandbox và cancelBooking. */
     @Transactional
     public void approveRefund(UUID bookingId) {
-        Booking booking = bookingRepository.findById(bookingId)
+        Booking booking = bookingRepository.findByIdForUpdate(bookingId)
                 .orElseThrow(() -> ApiException.notFound("Không tìm thấy booking"));
 
-        Payment payment = paymentRepository.findByBookingId(bookingId)
+        Payment payment = paymentRepository.findByBookingIdForUpdate(bookingId)
                 .orElseThrow(() -> ApiException.notFound("Không tìm thấy giao dịch thanh toán"));
 
         if (payment.getStatus() != PaymentStatus.REFUND_REQUIRED) {
