@@ -14,6 +14,8 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
 
     Optional<Payment> findByBookingId(UUID bookingId);
 
+    Optional<Payment> findByBookingGroupCode(String bookingGroupCode);
+
     Optional<Payment> findByPaymentCode(String paymentCode);
 
     /**

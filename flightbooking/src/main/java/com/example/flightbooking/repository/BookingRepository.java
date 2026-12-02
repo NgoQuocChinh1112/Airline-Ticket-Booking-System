@@ -28,6 +28,8 @@ public interface BookingRepository extends JpaRepository<Booking, UUID> {
 
     Optional<Booking> findByPnrCodeIgnoreCase(String pnrCode);
 
+    List<Booking> findByBookingGroupCodeOrderByCreatedAtAsc(String bookingGroupCode);
+
     boolean existsByFlightIdAndStatusIn(UUID flightId, List<BookingStatus> statuses);
 
     @Query("""

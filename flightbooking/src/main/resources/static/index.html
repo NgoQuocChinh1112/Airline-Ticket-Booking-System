@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SkyBooking — Hệ Thống Đặt Vé Máy Bay Trực Tuyến</title>
+    <title>SkyBooking — Nền Tảng Đặt Vé Máy Bay & Quản Trị Hàng Không</title>
     <link rel="stylesheet" href="/css/style.css">
 </head>
 <body>
@@ -26,7 +26,7 @@
         </button>
         <button type="button" class="nav-btn" id="nav-lookupTab" onclick="switchTab('lookupTab')">
             <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-            Tra Cứu Mã PNR
+            Tra Cứu &amp; Check-in
         </button>
         <button type="button" class="nav-btn hidden" id="nav-myBookingsTab" onclick="switchTab('myBookingsTab')">
             <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/></svg>
@@ -45,16 +45,30 @@
 <div id="bookingTab">
     <section class="hero-banner">
         <div class="hero-inner">
-            <div class="hero-eyebrow">HỆ THỐNG ĐẶT CHỖ HÀNG KHÔNG TRỰC TUYẾN 24/7</div>
-            <h1>Khám phá hành trình mới cùng SkyBooking</h1>
-            <p>Định giá vé theo thời gian thực • Khóa giữ chỗ tự động 15 phút • Xuất thẻ lên máy bay điện tử chuẩn QR</p>
+            <div class="hero-eyebrow">HỆ THỐNG ĐẶT CHỖ HÀNG KHÔNG TRỰC TUYẾN • VNPAY &amp; IATA E-TICKET</div>
+            <h1>Bay thông minh hơn trên mọi hành trình nội địa</h1>
+            <p>Hỗ trợ đặt vé Một chiều &amp; Khứ hồi • Khóa ghế thời gian thực 15 phút • Làm thủ tục trực tuyến &amp; xuất thẻ QR tức thì</p>
         </div>
     </section>
 
     <div class="container">
-        <!-- WIDGET TÌM KIẾM -->
+        <!-- WIDGET TÌM KIẾM NÂNG CAO -->
         <div class="search-widget">
-            <div class="search-grid">
+            <div class="trip-mode-bar">
+                <div class="trip-toggle">
+                    <button type="button" class="trip-btn active" id="modeOneWayBtn" onclick="setTripType('ONE_WAY')">
+                        Một chiều
+                    </button>
+                    <button type="button" class="trip-btn" id="modeRoundTripBtn" onclick="setTripType('ROUND_TRIP')">
+                        Khứ hồi (2 chặng)
+                    </button>
+                </div>
+                <div class="promo-hint-badge">
+                    Mã ưu đãi đang mở: <b class="mono">SKY2026</b> (-10%) • <b class="mono">UET2026</b> (-200K) • <b class="mono">VIP500K</b> (-500K)
+                </div>
+            </div>
+
+            <div class="search-grid" id="searchGrid">
                 <div class="field-group">
                     <label>Điểm khởi hành</label>
                     <select id="source"></select>
@@ -70,12 +84,17 @@
                 </div>
 
                 <div class="field-group">
-                    <label>Ngày khởi hành</label>
+                    <label>Ngày đi</label>
                     <input id="date" type="date">
                 </div>
 
+                <div class="field-group hidden" id="returnDateGroup">
+                    <label>Ngày về</label>
+                    <input id="returnDate" type="date">
+                </div>
+
                 <div class="field-group">
-                    <label>Ưu tiên hiển thị</label>
+                    <label>Sắp xếp</label>
                     <select id="sortBy">
                         <option value="">Giờ bay sớm nhất</option>
                         <option value="price">Giá vé thấp nhất</option>
@@ -104,7 +123,7 @@
             </div>
             <div class="step-item" id="step-3">
                 <span class="step-num">3</span>
-                <span>Hành khách &amp; Dịch vụ</span>
+                <span>Hành khách &amp; Ưu đãi</span>
             </div>
             <div class="step-item" id="step-4">
                 <span class="step-num">4</span>
@@ -114,6 +133,21 @@
 
         <!-- KẾT QUẢ CHUYẾN BAY & BỘ LỌC -->
         <div id="flightResultsSection" class="hidden">
+            <!-- BỘ CHỌN CHẶNG KHI ĐẶT KHỨ HỒI -->
+            <div id="roundTripSelectorBar" class="rt-banner hidden">
+                <div>
+                    <div style="font-size:11.5px; font-weight:800; letter-spacing:0.6px; color:#7DD3FC;">HÀNH TRÌNH KHỨ HỒI ĐANG CHỌN</div>
+                    <div id="rtSummaryText" style="font-size:14px; font-weight:700; margin-top:3px;">Vui lòng chọn Chiều đi và Chiều về bên dưới</div>
+                </div>
+                <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                    <button type="button" class="btn btn-secondary btn-sm" id="rtViewOutboundBtn" onclick="switchRoundTripLegView('OUTBOUND')">Chiều đi</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="rtViewReturnBtn" onclick="switchRoundTripLegView('RETURN')">Chiều về</button>
+                    <button type="button" class="btn btn-success btn-sm hidden" id="rtProceedSeatsBtn" onclick="proceedToRoundTripSeats()">
+                        Tiếp tục chọn ghế 2 chặng →
+                    </button>
+                </div>
+            </div>
+
             <div class="filter-toolbar">
                 <div class="filter-pills" id="airlineFilters"></div>
                 <div class="filter-pills">
@@ -127,14 +161,17 @@
             <div id="flightList"></div>
         </div>
 
-        <!-- CHỌN GHẾ, HÀNH KHÁCH & DỊCH VỤ -->
+        <!-- CHỌN GHẾ, HÀNH KHÁCH, DỊCH VỤ & VOUCHER -->
         <div id="seatAndCheckoutSection" class="card hidden">
             <div class="card-header">
                 <h2 class="card-title">
                     <svg class="icon" viewBox="0 0 24 24"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>
                     Sơ Đồ Ghế &amp; Dịch Vụ — <span id="selectedFlightHeader" style="color:var(--primary)"></span>
                 </h2>
-                <span style="font-size:12.5px; color:var(--muted); font-weight:600;">Rê chuột hoặc chạm vào ghế để xem quyền lợi vé</span>
+                <div id="seatLegSwitchTabs" class="hidden" style="display:flex; gap:8px;">
+                    <button type="button" class="btn btn-primary btn-sm" id="seatTabOutboundBtn" onclick="switchActiveSeatLeg('OUTBOUND')">Ghế Chiều Đi</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="seatTabReturnBtn" onclick="switchActiveSeatLeg('RETURN')">Ghế Chiều Về</button>
+                </div>
             </div>
 
             <div id="holdCountdownBanner" class="countdown-banner hidden">
@@ -171,13 +208,18 @@
                     </div>
                 </div>
 
-                <!-- CỘT PHẢI: HÀNH KHÁCH + DỊCH VỤ + HÓA ĐƠN -->
+                <!-- CỘT PHẢI: HÀNH KHÁCH + DỊCH VỤ + VOUCHER + HÓA ĐƠN -->
                 <div>
                     <div class="section-box">
-                        <h3 class="section-box-title">
-                            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-                            1. Thông tin hành khách bay
-                        </h3>
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                            <h3 class="section-box-title" style="margin:0;">
+                                <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                                1. Thông tin hành khách bay
+                            </h3>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="autoFillPassengerFromProfile()">
+                                Tự điền từ hồ sơ
+                            </button>
+                        </div>
                         <div id="passengerForm"></div>
                     </div>
 
@@ -189,6 +231,16 @@
                         <div id="ancillariesList" class="anc-grid"></div>
                     </div>
 
+                    <!-- MÃ GIẢM GIÁ (VOUCHER) -->
+                    <div class="section-box">
+                        <h3 class="section-box-title">3. Mã giảm giá / Voucher ưu đãi</h3>
+                        <div style="display:flex; gap:8px;">
+                            <input id="voucherInput" class="mono" placeholder="Nhập mã (VD: SKY2026, UET2026)" style="text-transform:uppercase;">
+                            <button type="button" class="btn btn-secondary" onclick="applyVoucherCode()">Áp dụng</button>
+                        </div>
+                        <div id="voucherFeedback" style="font-size:12.5px; margin-top:8px; font-weight:600;"></div>
+                    </div>
+
                     <div class="invoice-box">
                         <div class="invoice-row">
                             <span>Giá vé (<span id="seatCountLabel">0</span> ghế đã chọn)</span>
@@ -197,6 +249,10 @@
                         <div class="invoice-row">
                             <span>Dịch vụ bổ trợ đi kèm</span>
                             <span class="mono" id="ancSubtotalText">0 đ</span>
+                        </div>
+                        <div class="invoice-row" id="discountInvoiceRow" style="color:#FCD34D; display:none;">
+                            <span>Ưu đãi Voucher (<b id="appliedVoucherLabel"></b>)</span>
+                            <span class="mono" id="discountAmountText">-0 đ</span>
                         </div>
                         <div class="invoice-row">
                             <span>Thuế &amp; Phí sân bay</span>
@@ -252,6 +308,75 @@
                 </button>
             </div>
         </div>
+
+        <!-- KHU VỰC THƯƠNG MẠI TRANG CHỦ: CHẶNG BAY NỔI BẬT & SO SÁNH HẠNG VÉ -->
+        <section class="commercial-section">
+            <div class="section-heading">
+                <div>
+                    <div class="hero-eyebrow" style="background:var(--primary-light); color:var(--primary-hover); border-color:#BAE6FD; margin-bottom:6px;">MẠNG ĐƯỜNG BAY NỘI ĐỊA</div>
+                    <h2>Chặng bay phổ biến khởi hành hôm nay &amp; ngày mai</h2>
+                </div>
+                <span style="font-size:13px; color:var(--muted);">Chạm vào chặng bay để tra cứu lịch trình &amp; giá vé tức thì</span>
+            </div>
+
+            <div class="popular-routes-grid">
+                <div class="route-card" onclick="quickSearchRoute('HAN', 'SGN')">
+                    <div class="route-tag">ĐƯỜNG BAY VÀNG</div>
+                    <div class="route-cities">Hà Nội (HAN) → TP.HCM (SGN)</div>
+                    <div class="route-meta">Bay thẳng 2h 00m • Vietnam Airlines, VietJet</div>
+                    <div class="route-price">Từ <b class="mono">1.200.000 đ</b></div>
+                </div>
+                <div class="route-card" onclick="quickSearchRoute('HAN', 'DAD')">
+                    <div class="route-tag">DU LỊCH MIỀN TRUNG</div>
+                    <div class="route-cities">Hà Nội (HAN) → Đà Nẵng (DAD)</div>
+                    <div class="route-meta">Bay thẳng 1h 15m • Bamboo Airways</div>
+                    <div class="route-price">Từ <b class="mono">1.200.000 đ</b></div>
+                </div>
+                <div class="route-card" onclick="quickSearchRoute('SGN', 'PQC')">
+                    <div class="route-tag">ĐẢO NGỌC NGHỈ DƯỠNG</div>
+                    <div class="route-cities">TP.HCM (SGN) → Phú Quốc (PQC)</div>
+                    <div class="route-meta">Bay thẳng 1h 00m • Vietnam Airlines</div>
+                    <div class="route-price">Từ <b class="mono">1.200.000 đ</b></div>
+                </div>
+                <div class="route-card" onclick="quickSearchRoute('SGN', 'CXR')">
+                    <div class="route-tag">BIỂN XANH NHA TRANG</div>
+                    <div class="route-cities">TP.HCM (SGN) → Nha Trang (CXR)</div>
+                    <div class="route-meta">Bay thẳng 1h 05m • Vietnam Airlines</div>
+                    <div class="route-price">Từ <b class="mono">1.200.000 đ</b></div>
+                </div>
+            </div>
+
+            <div class="section-heading" style="margin-top:36px;">
+                <div>
+                    <h2>So sánh quyền lợi hạng vé SkyBooking</h2>
+                </div>
+            </div>
+
+            <div class="fare-compare-grid">
+                <div class="fare-tier-card">
+                    <div class="tier-badge">ECONOMY CLASS • HÀNG 3–10</div>
+                    <h3>Phổ Thông Tiêu Chuẩn</h3>
+                    <div class="tier-price mono">Từ 1.200.000 đ</div>
+                    <ul class="tier-list">
+                        <li>✓ 01 kiện hành lý xách tay <b>07kg</b></li>
+                        <li>✓ Được phép đổi ngày/giờ bay (có thu phí)</li>
+                        <li>✓ Tùy chọn mua thêm hành lý ký gửi 20kg–30kg</li>
+                        <li style="color:var(--muted);">✕ Không áp dụng hoàn vé sau khi xuất</li>
+                    </ul>
+                </div>
+                <div class="fare-tier-card business">
+                    <div class="tier-badge gold">BUSINESS CLASS • HÀNG 1–2</div>
+                    <h3>Thương Gia Linh Hoạt</h3>
+                    <div class="tier-price mono" style="color:var(--gold);">Từ 3.000.000 đ</div>
+                    <ul class="tier-list">
+                        <li>✓ 02 kiện hành lý xách tay (<b>10kg/kiện</b>)</li>
+                        <li>✓ Miễn phí <b>01 kiện hành lý ký gửi 32kg</b></li>
+                        <li>✓ Ưu tiên làm thủ tục &amp; lên máy bay cửa riêng</li>
+                        <li>✓ <b>Miễn phí đổi ngày bay &amp; được hoàn hủy vé</b></li>
+                    </ul>
+                </div>
+            </div>
+        </section>
     </div>
 </div>
 
@@ -277,7 +402,7 @@
             </div>
             <button type="submit" id="lookupSubmitBtn" class="btn btn-primary" style="width:100%; margin-top:16px;">
                 <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                Tra Cứu &amp; In Thẻ Lên Máy Bay
+                Tra Cứu &amp; Xem Thẻ Lên Máy Bay
             </button>
         </form>
     </div>
@@ -289,7 +414,7 @@
         <div class="card-header">
             <h2 class="card-title">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/></svg>
-                Quản Lý Đặt Chỗ &amp; Thẻ Lên Máy Bay Của Tôi
+                Quản Lý Đặt Chỗ, Online Check-in &amp; Thẻ Lên Máy Bay
             </h2>
             <button type="button" class="btn btn-secondary btn-sm" onclick="loadMyBookings()">
                 <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 21v-5h5"/></svg>
@@ -300,158 +425,301 @@
     </div>
 </div>
 
-<!-- ==================== TAB 4: CỔNG QUẢN TRỊ (ADMIN) ==================== -->
-<div id="adminTab" class="container hidden" style="padding-top:32px;">
-    <div class="kpi-grid" id="adminKpiGrid"></div>
-
-    <!-- BIỂU ĐỒ PHÂN TÍCH DOANH THU & TỶ LỆ LẤP ĐẦY -->
-    <div class="analytics-grid">
-        <div class="card" style="margin-bottom:0;">
-            <div class="card-header">
-                <h2 class="card-title">
-                    <svg class="icon" viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-                    Tỷ Trọng Doanh Thu Theo Hãng Bay
-                </h2>
-            </div>
-            <div id="adminRevenueChart"></div>
-        </div>
-
-        <div class="card" style="margin-bottom:0;">
-            <div class="card-header">
-                <h2 class="card-title">Hiệu Suất Khai Thác Ghế</h2>
-            </div>
-            <div id="adminOccupancyChart"></div>
-        </div>
-    </div>
-
-    <!-- MỞ BÁN CHUYẾN BAY MỚI -->
-    <div class="card">
-        <div class="card-header">
-            <h2 class="card-title">Mở Bán Chuyến Bay Mới</h2>
-        </div>
-        <form onsubmit="adminCreateFlight(event)">
-            <div style="display:grid; grid-template-columns: repeat(4, 1fr); gap:14px;">
-                <div class="field-group">
-                    <label>Số hiệu chuyến bay</label>
-                    <input id="admFlightNo" class="mono" placeholder="VD: VN888" required>
-                </div>
-                <div class="field-group">
-                    <label>Hãng hàng không</label>
-                    <select id="admAirline">
-                        <option value="Vietnam Airlines">Vietnam Airlines</option>
-                        <option value="VietJet Air">VietJet Air</option>
-                        <option value="Bamboo Airways">Bamboo Airways</option>
-                    </select>
-                </div>
-                <div class="field-group">
-                    <label>Sân bay đi</label>
-                    <select id="admSource"></select>
-                </div>
-                <div class="field-group">
-                    <label>Sân bay đến</label>
-                    <select id="admDest"></select>
-                </div>
-                <div class="field-group">
-                    <label>Ngày giờ cất cánh (UTC)</label>
-                    <input id="admDeparture" type="datetime-local" required>
-                </div>
-                <div class="field-group">
-                    <label>Thời gian bay (giờ)</label>
-                    <input id="admDuration" type="number" value="2" min="1" max="15" required>
-                </div>
-                <div class="field-group">
-                    <label>Giá Economy (VNĐ)</label>
-                    <input id="admEcoPrice" type="number" value="1350000" required>
-                </div>
-                <div class="field-group">
-                    <label>Giá Business (VNĐ)</label>
-                    <input id="admBusPrice" type="number" value="3200000" required>
-                </div>
-            </div>
-            <button type="submit" id="admCreateFlightBtn" class="btn btn-primary" style="margin-top:16px;">
-                <svg class="icon icon-sm" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                Mở Bán Chuyến Bay &amp; Khởi Tạo 60 Ghế
+<!-- ==================== TAB 4: CỔNG QUẢN TRỊ (ADMIN SIDEBAR DASHBOARD) ==================== -->
+<div id="adminTab" class="container hidden" style="padding-top:28px;">
+    <div class="admin-shell">
+        <aside class="admin-sidebar">
+            <div class="admin-sidebar-title">TRUNG TÂM ĐIỀU HÀNH</div>
+            <button type="button" class="admin-nav-item active" id="admNav-overview" onclick="switchAdminSection('overview')">
+                <svg class="icon icon-sm" viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+                Tổng quan &amp; Doanh thu
             </button>
-        </form>
-    </div>
+            <button type="button" class="admin-nav-item" id="admNav-flights" onclick="switchAdminSection('flights')">
+                <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>
+                Chuyến bay &amp; Vận hành
+            </button>
+            <button type="button" class="admin-nav-item" id="admNav-bookings" onclick="switchAdminSection('bookings')">
+                <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/></svg>
+                Đặt vé &amp; Hoàn tiền
+            </button>
+            <button type="button" class="admin-nav-item" id="admNav-vouchers" onclick="switchAdminSection('vouchers')">
+                <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+                Mã giảm giá (Vouchers)
+            </button>
+            <button type="button" class="admin-nav-item" id="admNav-audits" onclick="switchAdminSection('audits')">
+                <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                Nhật ký hệ thống (Audit)
+            </button>
+        </aside>
 
-    <!-- BỔ SUNG SÂN BAY MỚI -->
-    <div class="card">
-        <div class="card-header">
-            <h2 class="card-title">Mở Rộng Mạng Đường Bay (Thêm Sân Bay)</h2>
-        </div>
-        <form onsubmit="adminCreateAirport(event)">
-            <div style="display:grid; grid-template-columns: 0.7fr 1.3fr 1fr auto; gap:14px; align-items:end;">
-                <div class="field-group">
-                    <label>Mã IATA (3 ký tự)</label>
-                    <input id="admAirportCode" class="mono" maxlength="3" placeholder="VD: DLI" style="text-transform:uppercase;" required>
+        <div class="admin-main">
+            <!-- PHÂN KHU 1: TỔNG QUAN -->
+            <div id="admSec-overview">
+                <div class="kpi-grid" id="adminKpiGrid"></div>
+                <div class="analytics-grid">
+                    <div class="card" style="margin-bottom:0;">
+                        <div class="card-header">
+                            <h2 class="card-title">Tỷ Trọng Doanh Thu Theo Hãng Bay</h2>
+                        </div>
+                        <div id="adminRevenueChart"></div>
+                    </div>
+                    <div class="card" style="margin-bottom:0;">
+                        <div class="card-header">
+                            <h2 class="card-title">Hiệu Suất Khai Thác Ghế</h2>
+                        </div>
+                        <div id="adminOccupancyChart"></div>
+                    </div>
                 </div>
-                <div class="field-group">
-                    <label>Tên sân bay</label>
-                    <input id="admAirportName" placeholder="VD: Liên Khương" required>
-                </div>
-                <div class="field-group">
-                    <label>Thành phố / Tỉnh</label>
-                    <input id="admAirportCity" placeholder="VD: Đà Lạt" required>
-                </div>
-                <button type="submit" id="admCreateAirportBtn" class="btn btn-secondary">
-                    <svg class="icon icon-sm" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                    Thêm Sân Bay
-                </button>
             </div>
-        </form>
-    </div>
 
-    <!-- LỊCH KHAI THÁC CHUYẾN BAY -->
-    <div class="card">
-        <div class="card-header">
-            <h2 class="card-title">Lịch Khai Thác Chuyến Bay</h2>
-        </div>
-        <div class="table-wrap">
-            <table>
-                <thead>
-                    <tr>
-                        <th>Số hiệu</th>
-                        <th>Hãng bay</th>
-                        <th>Hành trình</th>
-                        <th>Khởi hành</th>
-                        <th>Ghế trống</th>
-                        <th>Giá từ</th>
-                        <th>Thao tác</th>
-                    </tr>
-                </thead>
-                <tbody id="adminFlightsBody"></tbody>
-            </table>
-        </div>
-    </div>
+            <!-- PHÂN KHU 2: CHUYẾN BAY & TRẠNG THÁI VẬN HÀNH -->
+            <div id="admSec-flights" class="hidden">
+                <div class="card">
+                    <div class="card-header">
+                        <h2 class="card-title">Mở Bán Chuyến Bay Mới</h2>
+                    </div>
+                    <form onsubmit="adminCreateFlight(event)">
+                        <div style="display:grid; grid-template-columns: repeat(4, 1fr); gap:14px;">
+                            <div class="field-group">
+                                <label>Số hiệu chuyến bay</label>
+                                <input id="admFlightNo" class="mono" placeholder="VD: VN888" required>
+                            </div>
+                            <div class="field-group">
+                                <label>Hãng hàng không</label>
+                                <select id="admAirline">
+                                    <option value="Vietnam Airlines">Vietnam Airlines</option>
+                                    <option value="VietJet Air">VietJet Air</option>
+                                    <option value="Bamboo Airways">Bamboo Airways</option>
+                                </select>
+                            </div>
+                            <div class="field-group">
+                                <label>Sân bay đi</label>
+                                <select id="admSource"></select>
+                            </div>
+                            <div class="field-group">
+                                <label>Sân bay đến</label>
+                                <select id="admDest"></select>
+                            </div>
+                            <div class="field-group">
+                                <label>Ngày giờ cất cánh (UTC)</label>
+                                <input id="admDeparture" type="datetime-local" required>
+                            </div>
+                            <div class="field-group">
+                                <label>Thời gian bay (giờ)</label>
+                                <input id="admDuration" type="number" value="2" min="1" max="15" required>
+                            </div>
+                            <div class="field-group">
+                                <label>Giá Economy (VNĐ)</label>
+                                <input id="admEcoPrice" type="number" value="1350000" required>
+                            </div>
+                            <div class="field-group">
+                                <label>Giá Business (VNĐ)</label>
+                                <input id="admBusPrice" type="number" value="3200000" required>
+                            </div>
+                        </div>
+                        <button type="submit" id="admCreateFlightBtn" class="btn btn-primary" style="margin-top:16px;">
+                            Mở Bán Chuyến Bay &amp; Khởi Tạo 60 Ghế
+                        </button>
+                    </form>
+                </div>
 
-    <!-- QUẢN LÝ ĐẶT VÉ & DUYỆT HOÀN TIỀN -->
-    <div class="card">
-        <div class="card-header">
-            <h2 class="card-title">Quản Lý Đặt Vé &amp; Duyệt Hoàn Tiền</h2>
-            <div style="width:280px;">
-                <input id="adminBookingSearch" placeholder="Tìm nhanh mã PNR, email, chuyến bay..." oninput="filterAdminBookings()">
+                <div class="card">
+                    <div class="card-header">
+                        <h2 class="card-title">Mở Rộng Mạng Đường Bay (Thêm Sân Bay)</h2>
+                    </div>
+                    <form onsubmit="adminCreateAirport(event)">
+                        <div style="display:grid; grid-template-columns: 0.7fr 1.3fr 1fr auto; gap:14px; align-items:end;">
+                            <div class="field-group">
+                                <label>Mã IATA</label>
+                                <input id="admAirportCode" class="mono" maxlength="3" placeholder="VD: DLI" style="text-transform:uppercase;" required>
+                            </div>
+                            <div class="field-group">
+                                <label>Tên sân bay</label>
+                                <input id="admAirportName" placeholder="VD: Liên Khương" required>
+                            </div>
+                            <div class="field-group">
+                                <label>Thành phố / Tỉnh</label>
+                                <input id="admAirportCity" placeholder="VD: Đà Lạt" required>
+                            </div>
+                            <button type="submit" id="admCreateAirportBtn" class="btn btn-secondary">Thêm Sân Bay</button>
+                        </div>
+                    </form>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <h2 class="card-title">Điều Hành Lịch Bay &amp; Trạng Thái Khai Thác</h2>
+                    </div>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Số hiệu</th>
+                                    <th>Hãng bay</th>
+                                    <th>Hành trình</th>
+                                    <th>Khởi hành</th>
+                                    <th>Ghế trống</th>
+                                    <th>Trạng thái vận hành</th>
+                                    <th>Thao tác</th>
+                                </tr>
+                            </thead>
+                            <tbody id="adminFlightsBody"></tbody>
+                        </table>
+                    </div>
+                </div>
             </div>
-        </div>
-        <div class="table-wrap">
-            <table>
-                <thead>
-                    <tr>
-                        <th>Mã PNR</th>
-                        <th>Khách hàng</th>
-                        <th>Chuyến bay</th>
-                        <th>Ghế</th>
-                        <th>Tổng tiền</th>
-                        <th>Trạng thái vé</th>
-                        <th>Thanh toán</th>
-                        <th>Thao tác</th>
-                    </tr>
-                </thead>
-                <tbody id="adminBookingsBody"></tbody>
-            </table>
+
+            <!-- PHÂN KHU 3: ĐẶT VÉ & HOÀN TIỀN -->
+            <div id="admSec-bookings" class="hidden">
+                <div class="card">
+                    <div class="card-header">
+                        <h2 class="card-title">Quản Lý Đặt Vé &amp; Duyệt Hoàn Tiền</h2>
+                        <div style="width:280px;">
+                            <input id="adminBookingSearch" placeholder="Tìm nhanh PNR, mã nhóm RT, email..." oninput="filterAdminBookings()">
+                        </div>
+                    </div>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Mã PNR / Nhóm</th>
+                                    <th>Khách hàng</th>
+                                    <th>Chuyến bay</th>
+                                    <th>Ghế</th>
+                                    <th>Tổng tiền</th>
+                                    <th>Trạng thái vé</th>
+                                    <th>Thanh toán</th>
+                                    <th>Thao tác</th>
+                                </tr>
+                            </thead>
+                            <tbody id="adminBookingsBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- PHÂN KHU 4: MÃ GIẢM GIÁ (VOUCHERS) -->
+            <div id="admSec-vouchers" class="hidden">
+                <div class="card">
+                    <div class="card-header">
+                        <h2 class="card-title">Phát Hành Mã Giảm Giá Mới</h2>
+                    </div>
+                    <form onsubmit="adminCreateVoucher(event)">
+                        <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:14px;">
+                            <div class="field-group">
+                                <label>Mã Voucher</label>
+                                <input id="admVchCode" class="mono" placeholder="VD: SUMMER26" style="text-transform:uppercase;" required>
+                            </div>
+                            <div class="field-group" style="grid-column: span 2;">
+                                <label>Mô tả chương trình ưu đãi</label>
+                                <input id="admVchDesc" placeholder="VD: Giảm 15% tối đa 350.000đ dịp hè" required>
+                            </div>
+                            <div class="field-group">
+                                <label>Loại giảm giá</label>
+                                <select id="admVchType">
+                                    <option value="FIXED">Giảm tiền cố định (VNĐ)</option>
+                                    <option value="PERCENT">Giảm theo phần trăm (%)</option>
+                                </select>
+                            </div>
+                            <div class="field-group">
+                                <label>Giá trị giảm (VNĐ hoặc %)</label>
+                                <input id="admVchVal" type="number" value="150000" required>
+                            </div>
+                            <div class="field-group">
+                                <label>Giảm tối đa (nếu chọn %)</label>
+                                <input id="admVchMax" type="number" placeholder="VD: 300000">
+                            </div>
+                            <div class="field-group">
+                                <label>Đơn tối thiểu (VNĐ)</label>
+                                <input id="admVchMin" type="number" value="800000" required>
+                            </div>
+                            <div class="field-group">
+                                <label>Số lượt sử dụng</label>
+                                <input id="admVchLimit" type="number" value="100" required>
+                            </div>
+                            <div class="field-group">
+                                <label>Hiệu lực (ngày)</label>
+                                <input id="admVchDays" type="number" value="30" required>
+                            </div>
+                        </div>
+                        <button type="submit" id="admCreateVoucherBtn" class="btn btn-primary" style="margin-top:16px;">
+                            Phát Hành Mã Khuyến Mãi
+                        </button>
+                    </form>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <h2 class="card-title">Danh Sách Mã Giảm Giá Đang Quản Lý</h2>
+                    </div>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Mã</th>
+                                    <th>Mô tả</th>
+                                    <th>Mức giảm</th>
+                                    <th>Đã dùng</th>
+                                    <th>Hết hạn</th>
+                                    <th>Trạng thái</th>
+                                    <th>Thao tác</th>
+                                </tr>
+                            </thead>
+                            <tbody id="adminVouchersBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- PHÂN KHU 5: NHẬT KÝ HỆ THỐNG -->
+            <div id="admSec-audits" class="hidden">
+                <div class="card">
+                    <div class="card-header">
+                        <h2 class="card-title">Nhật Ký Thao Tác Quản Trị (Audit Trail)</h2>
+                    </div>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Thời gian</th>
+                                    <th>Quản trị viên</th>
+                                    <th>Hành động</th>
+                                    <th>Đối tượng</th>
+                                    <th>Chi tiết</th>
+                                </tr>
+                            </thead>
+                            <tbody id="adminAuditsBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
         </div>
     </div>
 </div>
+
+<!-- ==================== FOOTER THƯƠNG MẠI ==================== -->
+<footer class="site-footer">
+    <div class="footer-inner">
+        <div>
+            <div class="brand-text" style="color:#fff; margin-bottom:8px;">Sky<span>Booking</span></div>
+            <p style="margin:0; font-size:13px; color:#94A3B8; line-height:1.6; max-width:340px;">
+                Hệ thống đặt vé máy bay trực tuyến tích hợp định giá động, khóa ghế phân tán 15 phút và thanh toán điện tử chuẩn VNPAY.
+            </p>
+        </div>
+        <div>
+            <div class="footer-col-title">Hỗ trợ hành khách</div>
+            <div class="footer-link">Quy định hành lý xách tay &amp; ký gửi</div>
+            <div class="footer-link">Điều kiện hoàn vé &amp; đổi hành trình</div>
+            <div class="footer-link">Hướng dẫn làm thủ tục trực tuyến (Check-in)</div>
+        </div>
+        <div>
+            <div class="footer-col-title">Tổng đài &amp; Bảo mật</div>
+            <div class="footer-link">Hotline 24/7: <b style="color:#38BDF8;">1900 6868</b></div>
+            <div class="footer-link">Cổng thanh toán: <b>VNPAY Sandbox Verified</b></div>
+            <div class="footer-link">Đồ án Kiến trúc Phần mềm — UET VNU</div>
+        </div>
+    </div>
+</footer>
 
 <!-- ==================== MODAL ĐĂNG NHẬP / ĐĂNG KÝ ==================== -->
 <div id="authModal" class="modal-backdrop hidden" onclick="if(event.target===this) closeAuthModal()">
@@ -463,11 +731,9 @@
 
         <div style="display:flex; gap:8px; margin-bottom:16px;">
             <button type="button" class="btn btn-secondary btn-sm" style="flex:1;" onclick="fillDemoAccount('user')">
-                <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
                 Tài khoản Khách
             </button>
             <button type="button" class="btn btn-secondary btn-sm" style="flex:1;" onclick="fillDemoAccount('admin')">
-                <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                 Tài khoản Admin
             </button>
         </div>
@@ -518,7 +784,7 @@
             </div>
             <div style="text-align:right;">
                 <div style="font-size:11px; opacity:0.8; font-weight:700;">MÃ ĐẶT CHỖ (PNR)</div>
-                <div class="mono" style="font-size:24px; font-weight:800; letter-spacing:2px; color:#7DD3FC;" id="bpPnr">SB8K2P</div>
+                <div class="mono" style="font-size:24px; font-weight:800; letter-spacing:1px; color:#38BDF8;" id="bpPnr">SB8K2P</div>
             </div>
         </div>
 
@@ -526,42 +792,46 @@
             <div class="bp-route">
                 <div>
                     <div class="bp-iata mono" id="bpSrcCode">HAN</div>
-                    <div style="font-size:13px; color:var(--muted); font-weight:600;" id="bpSrcCity">Hà Nội</div>
+                    <div style="font-size:12.5px; color:var(--muted); font-weight:600; margin-top:4px;" id="bpSrcCity">Hà Nội</div>
                 </div>
-                <div style="text-align:center;">
-                    <svg class="icon icon-lg" style="color:var(--primary);" viewBox="0 0 24 24"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>
-                    <div class="mono" style="font-size:12px; font-weight:800; color:var(--primary-hover); margin-top:4px;" id="bpFlightNo">VN101</div>
+                <div style="text-align:center; color:var(--primary);">
+                    <svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>
+                    <div style="font-size:11px; font-weight:700; color:var(--muted); margin-top:4px;">DIRECT FLIGHT</div>
                 </div>
                 <div style="text-align:right;">
                     <div class="bp-iata mono" id="bpDestCode">SGN</div>
-                    <div style="font-size:13px; color:var(--muted); font-weight:600;" id="bpDestCity">TP.HCM</div>
+                    <div style="font-size:12.5px; color:var(--muted); font-weight:600; margin-top:4px;" id="bpDestCity">TP.HCM</div>
                 </div>
             </div>
 
             <div class="bp-meta-grid">
                 <div>
-                    <div class="bp-field-label">Giờ khởi hành</div>
-                    <div class="bp-field-val" id="bpDeparture"></div>
+                    <div class="bp-field-label">Chuyến bay &amp; Tàu bay</div>
+                    <div class="bp-field-val mono" id="bpFlightNo">VN101 • Airbus A321</div>
                 </div>
                 <div>
-                    <div class="bp-field-label">Trạng thái hồ sơ</div>
-                    <div class="bp-field-val" id="bpStatus"></div>
+                    <div class="bp-field-label">Thời gian khởi hành</div>
+                    <div class="bp-field-val" id="bpDeparture">—</div>
                 </div>
-                <div style="grid-column: span 2;">
+                <div>
                     <div class="bp-field-label">Hành khách</div>
-                    <div class="bp-field-val" id="bpPassengers"></div>
+                    <div class="bp-field-val" id="bpPassengers">—</div>
                 </div>
                 <div>
                     <div class="bp-field-label">Số ghế &amp; Hạng khoang</div>
-                    <div class="bp-field-val mono" style="color:var(--primary-hover);" id="bpSeats"></div>
+                    <div class="bp-field-val mono" style="color:var(--primary-hover);" id="bpSeats">—</div>
+                </div>
+                <div>
+                    <div class="bp-field-label">Trạng thái vé &amp; Check-in</div>
+                    <div class="bp-field-val" id="bpStatus">—</div>
                 </div>
                 <div>
                     <div class="bp-field-label">Tổng thanh toán</div>
-                    <div class="bp-field-val mono" style="color:var(--success);" id="bpTotal"></div>
+                    <div class="bp-field-val mono" style="color:var(--success);" id="bpTotal">0 đ</div>
                 </div>
                 <div style="grid-column: span 2;">
-                    <div class="bp-field-label">Dịch vụ bổ trợ</div>
-                    <div class="bp-field-val" style="font-weight:500;" id="bpAncillaries"></div>
+                    <div class="bp-field-label">Dịch vụ bổ sung đi kèm</div>
+                    <div class="bp-field-val" style="font-size:13px; color:var(--text-secondary);" id="bpAncillaries">Không có dịch vụ bổ sung</div>
                 </div>
             </div>
         </div>
@@ -569,12 +839,13 @@
         <div class="bp-tear">
             <div style="display:flex; align-items:center; gap:14px;">
                 <div class="qr-box" id="bpQrCode"></div>
-                <div>
-                    <div class="mono" style="font-size:11px; font-weight:800; color:var(--navy-900);">IATA E-TICKET VERIFIED</div>
-                    <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Quét mã QR tại quầy thủ tục hoặc cửa khởi hành</div>
+                <div style="font-size:12px; color:var(--text-secondary); line-height:1.5;">
+                    <b style="color:var(--navy-900);">Thẻ lên máy bay hợp lệ (IATA)</b><br>
+                    Vui lòng có mặt tại cửa khởi hành trước giờ bay <b>45 phút</b>. Xuất trình mã QR này tại cổng an ninh.
                 </div>
             </div>
-            <div class="no-print" style="display:flex; gap:8px;">
+
+            <div class="no-print" style="display:flex; gap:8px; flex-shrink:0;">
                 <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">
                     <svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/></svg>
                     In Vé / PDF

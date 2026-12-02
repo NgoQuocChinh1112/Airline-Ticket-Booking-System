@@ -1,5 +1,6 @@
 package com.example.flightbooking.controller;
 
+import com.example.flightbooking.dto.CalendarPriceDto;
 import com.example.flightbooking.dto.FlightSearchResult;
 import com.example.flightbooking.entity.Airport;
 import com.example.flightbooking.entity.Flight;
@@ -33,8 +34,20 @@ public class FlightController {
             @RequestParam String sourceAirportCode,
             @RequestParam String destAirportCode,
             @RequestParam String departureDate,
+            @RequestParam(defaultValue = "1") int passengers,
+            @RequestParam(required = false) String cabinClass,
             @RequestParam(required = false) String sortBy) {
-        return flightService.search(sourceAirportCode, destAirportCode, departureDate, sortBy);
+        return flightService.search(sourceAirportCode, destAirportCode, departureDate, passengers, cabinClass, sortBy);
+    }
+
+    @GetMapping("/calendar-prices")
+    public List<CalendarPriceDto> getCalendarPrices(
+            @RequestParam String sourceAirportCode,
+            @RequestParam String destAirportCode,
+            @RequestParam String date,
+            @RequestParam(defaultValue = "1") int passengers,
+            @RequestParam(required = false) String cabinClass) {
+        return flightService.getCalendarLowestPrices(sourceAirportCode, destAirportCode, date, passengers, cabinClass);
     }
 
     @GetMapping("/{id}")

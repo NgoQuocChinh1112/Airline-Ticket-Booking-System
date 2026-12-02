@@ -32,4 +32,15 @@ public interface FlightSeatRepository extends JpaRepository<FlightSeat, UUID> {
 
     @Query("select count(s) from FlightSeat s where s.flight.id = :flightId and s.status <> com.example.flightbooking.entity.SeatStatus.AVAILABLE")
     long countOccupiedSeatsByFlightId(@Param("flightId") UUID flightId);
+    @Query("""
+        select count(s) from FlightSeat s
+        where s.flight.id = :flightId
+        and (s.status = com.example.flightbooking.entity.SeatStatus.BOOKED
+            or (s.status = com.example.flightbooking.entity.SeatStatus.HELD
+                and s.heldUntil > :now
+                and (:excludeUserId is null or s.heldBy <> :excludeUserId)))
+        """)
+    long countEffectiveOccupiedSeats(@Param("flightId") UUID flightId,
+                                    @Param("now") Instant now,
+                                    @Param("excludeUserId") String excludeUserId);
 }

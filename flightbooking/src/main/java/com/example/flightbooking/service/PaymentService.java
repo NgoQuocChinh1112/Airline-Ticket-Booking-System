@@ -12,10 +12,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.Map;
-import java.util.UUID;
+import java.util.*;
 
 @Service
 public class PaymentService {
@@ -40,11 +39,6 @@ public class PaymentService {
         this.vnPayService = vnPayService;
     }
 
-    /**
-     * Khởi tạo/tái sử dụng thanh toán VNPay.
-     * Booking được khóa trước Payment. Khóa Booking cũng tuần tự hóa trường hợp
-     * hai request cùng tạo Payment khi chưa có hàng Payment nào tồn tại.
-     */
     @Transactional
     public PaymentResponse createVnPayPayment(String userId,
                                               CreatePaymentRequest request,
@@ -137,6 +131,52 @@ public class PaymentService {
         return new PaymentResponse(payment, checkoutUrl);
     }
 
+    private PaymentResponse createGroupPayment(String userId, String groupCode, String clientIp) {
+        List<Booking> legs = bookingRepository.findByBookingGroupCodeOrderByCreatedAtAsc(groupCode);
+        if (legs.isEmpty()) {
+            throw ApiException.notFound("Không tìm thấy hồ sơ khứ hồi: " + groupCode);
+        }
+        Booking primary = legs.get(0);
+        if (!primary.getUser().getId().toString().equals(userId)) {
+            throw ApiException.unauthorized("Bạn không có quyền thanh toán hồ sơ này");
+        }
+
+        Payment existing = paymentRepository.findByBookingGroupCode(groupCode).orElse(null);
+        if (existing != null) {
+            if (existing.getStatus() == PaymentStatus.PAID) {
+                return new PaymentResponse(existing);
+            }
+            String checkoutUrl = vnPayService.createPaymentUrl(existing, clientIp);
+            return new PaymentResponse(existing, checkoutUrl);
+        }
+
+        BigDecimal totalGroupAmount = legs.stream()
+                .map(Booking::getTotalPrice)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        Instant earliestExpiry = legs.stream()
+                .flatMap(b -> b.getSeats().stream())
+                .map(s -> s.getFlightSeat().getHeldUntil())
+                .filter(Objects::nonNull)
+                .min(Instant::compareTo)
+                .orElse(Instant.now().plusSeconds(900));
+
+        Payment payment = new Payment();
+        payment.setBooking(primary);
+        payment.setBookingGroupCode(groupCode);
+        payment.setProvider("VNPAY");
+        payment.setAmount(totalGroupAmount);
+        payment.setPaymentCode(generatePaymentCode());
+        payment.setExpiresAt(earliestExpiry);
+        paymentRepository.save(payment);
+
+        saveTransactionLog(primary, totalGroupAmount, "VNPAY", TransactionStatus.INIT, null,
+                "Khởi tạo thanh toán vé khứ hồi nhóm: " + groupCode);
+
+        String checkoutUrl = vnPayService.createPaymentUrl(payment, clientIp);
+        return new PaymentResponse(payment, checkoutUrl);
+    }
+
     /**
      * Sandbox: đọc không khóa để lấy bookingId, sau đó khóa Booking rồi Payment.
      */
@@ -174,10 +214,6 @@ public class PaymentService {
         return new PaymentResponse(paymentRepository.save(payment));
     }
 
-    /**
-     * VNPay IPN: xác thực chữ ký, đọc Payment để tìm Booking, rồi khóa theo đúng
-     * thứ tự Booking -> Payment. Mọi cập nhật chỉ dùng các entity đã khóa.
-     */
     @Transactional
     public Map<String, String> processVnPayIpn(Map<String, String> parameters) {
         if (!vnPayService.isValidSignature(parameters)) {

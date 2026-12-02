@@ -24,17 +24,21 @@ public class AdminService {
     private final AirportRepository airportRepository;
     private final AircraftRepository aircraftRepository;
     private final BookingRepository bookingRepository;
+    private final BookingService bookingService;
     private final PaymentRepository paymentRepository;
     private final UserRepository userRepository;
     private final PricingRepository pricingRepository;
     private final PricingService pricingService;
     private final TransactionRepository transactionRepository;
+    private final VoucherRepository voucherRepository;
+    private final AuditLogRepository auditLogRepository;
 
     public AdminService(FlightRepository flightRepository,
                         FlightSeatRepository flightSeatRepository,
                         AirportRepository airportRepository,
                         AircraftRepository aircraftRepository,
                         BookingRepository bookingRepository,
+                        BookingService bookingService,
                         PaymentRepository paymentRepository,
                         UserRepository userRepository,
                         PricingRepository pricingRepository,
@@ -45,11 +49,21 @@ public class AdminService {
         this.airportRepository = airportRepository;
         this.aircraftRepository = aircraftRepository;
         this.bookingRepository = bookingRepository;
+        this.bookingService = bookingService;
         this.paymentRepository = paymentRepository;
         this.userRepository = userRepository;
         this.pricingRepository = pricingRepository;
         this.pricingService = pricingService;
         this.transactionRepository = transactionRepository;
+        this.voucherRepository = voucherRepository;
+        this.auditLogRepository = auditLogRepository;
+    }
+
+    private void recordAudit(String actorUserId, String action, String targetCode, String details) {
+        String actorEmail = userRepository.findById(UUID.fromString(actorUserId))
+                .map(User::getEmail)
+                .orElse("admin@skybooking.vn");
+        auditLogRepository.save(new AuditLog(actorEmail, action, targetCode, details));
     }
 
     @Transactional(readOnly = true)
@@ -92,7 +106,7 @@ public class AdminService {
     }
 
     @Transactional
-    public FlightSearchResult createFlight(Map<String, Object> payload) {
+    public FlightSearchResult createFlight(String actorUserId, Map<String, Object> payload) {
         String flightNumber = String.valueOf(payload.getOrDefault("flightNumber", "")).trim().toUpperCase();
         String airlineName = String.valueOf(payload.getOrDefault("airlineName", "Vietnam Airlines")).trim();
         String sourceCode = String.valueOf(payload.getOrDefault("sourceCode", "")).trim().toUpperCase();
@@ -129,6 +143,7 @@ public class AdminService {
         flight.setArrivalTime(departureTime.plus(durationHours, ChronoUnit.HOURS));
         flight.setTotalSeats(60);
         flight.setAvailableSeats(60);
+        flight.setOperationalStatus(FlightOperationalStatus.SCHEDULED);
         flight = flightRepository.save(flight);
 
         FlightPricingRule rule = new FlightPricingRule();
@@ -167,11 +182,39 @@ public class AdminService {
         }
         flightSeatRepository.saveAll(seats);
 
+        recordAudit(actorUserId, "CREATE_FLIGHT", flightNumber,
+                "Mở bán chuyến bay " + airlineName + " (" + sourceCode + " → " + destCode + ")");
         return new FlightSearchResult(flight, economyPrice, 60);
     }
 
     @Transactional
-    public void deleteFlight(UUID flightId) {
+    public FlightSearchResult updateFlightOperationalStatus(String actorUserId, UUID flightId, String rawStatus) {
+        Flight flight = flightRepository.findById(flightId)
+                .orElseThrow(() -> ApiException.notFound("Không tìm thấy chuyến bay"));
+
+        FlightOperationalStatus nextStatus;
+        try {
+            nextStatus = FlightOperationalStatus.valueOf(rawStatus.trim().toUpperCase());
+        } catch (Exception ex) {
+            throw ApiException.badRequest("Trạng thái chuyến bay không hợp lệ");
+        }
+
+        FlightOperationalStatus oldStatus = flight.getOperationalStatus();
+        flight.setOperationalStatus(nextStatus);
+        flightRepository.save(flight);
+
+        recordAudit(actorUserId, "UPDATE_FLIGHT_STATUS", flight.getFlightNumber(),
+                "Đổi trạng thái chuyến bay từ " + oldStatus + " → " + nextStatus);
+
+        return new FlightSearchResult(
+                flight,
+                pricingService.calculateCurrentPrice(flight.getId()),
+                flight.getAvailableSeats() != null ? flight.getAvailableSeats() : 60
+        );
+    }
+
+    @Transactional
+    public void deleteFlight(String actorUserId, UUID flightId) {
         Flight flight = flightRepository.findById(flightId)
                 .orElseThrow(() -> ApiException.notFound("Không tìm thấy chuyến bay"));
 
@@ -182,28 +225,32 @@ public class AdminService {
             throw ApiException.badRequest("Không thể xóa chuyến bay đang có hành khách đặt vé");
         }
 
+        String flightNo = flight.getFlightNumber();
         pricingRepository.deleteAll(pricingRepository.findByFlightId(flightId));
         flightSeatRepository.deleteAll(flightSeatRepository.findByFlightIdOrderBySeatNumberAsc(flightId));
         flightRepository.delete(flight);
+
+        recordAudit(actorUserId, "DELETE_FLIGHT", flightNo, "Xóa chuyến bay khỏi lịch khai thác");
     }
 
     @Transactional
-    public Airport createAirport(String code, String name, String city) {
+    public Airport createAirport(String actorUserId, String code, String name, String city) {
         String cleanCode = code.trim().toUpperCase();
         if (airportRepository.findByCode(cleanCode).isPresent()) {
             throw ApiException.conflict("Mã sân bay " + cleanCode + " đã tồn tại");
         }
-        return airportRepository.save(new Airport(cleanCode, name.trim(), city.trim()));
+        Airport saved = airportRepository.save(new Airport(cleanCode, name.trim(), city.trim()));
+        recordAudit(actorUserId, "CREATE_AIRPORT", cleanCode, "Thêm sân bay " + name + " (" + city + ")");
+        return saved;
     }
 
     @Transactional(readOnly = true)
     public List<BookingDetailResponse> getAllBookings() {
         return bookingRepository.findAllByOrderByCreatedAtDesc().stream()
-                .map(b -> new BookingDetailResponse(b, paymentRepository.findByBookingId(b.getId()).orElse(null)))
+                .map(b -> new BookingDetailResponse(b, bookingService.resolvePaymentForBooking(b)))
                 .toList();
     }
 
-    /** Khóa Booking trước Payment, đồng nhất với IPN, Sandbox và cancelBooking. */
     @Transactional
     public void approveRefund(UUID bookingId) {
         Booking booking = bookingRepository.findByIdForUpdate(bookingId)
@@ -227,5 +274,65 @@ public class AdminService {
         txn.setGatewayTxnId(payment.getGatewayTransactionId());
         txn.setRawLog("Admin xác nhận hoàn tiền thành công cho PNR " + booking.getPnrCode());
         transactionRepository.save(txn);
+
+        recordAudit(actorUserId, "APPROVE_REFUND", booking.getPnrCode(),
+                "Duyệt hoàn tiền " + payment.getAmount().toBigInteger() + "đ cho hồ sơ " + booking.getPnrCode());
+    }
+
+    @Transactional(readOnly = true)
+    public List<Voucher> getAllVouchers() {
+        return voucherRepository.findAllByOrderByExpiresAtDesc();
+    }
+
+    @Transactional
+    public Voucher createVoucher(String actorUserId, Map<String, Object> payload) {
+        String code = String.valueOf(payload.getOrDefault("code", "")).trim().toUpperCase();
+        String description = String.valueOf(payload.getOrDefault("description", "")).trim();
+        String discountType = String.valueOf(payload.getOrDefault("discountType", "FIXED")).trim().toUpperCase();
+        BigDecimal discountValue = new BigDecimal(String.valueOf(payload.getOrDefault("discountValue", "100000")));
+        String maxRaw = String.valueOf(payload.getOrDefault("maxDiscountAmount", "")).trim();
+        BigDecimal minOrder = new BigDecimal(String.valueOf(payload.getOrDefault("minOrderAmount", "0")));
+        int usageLimit = Integer.parseInt(String.valueOf(payload.getOrDefault("usageLimit", "50")));
+        int validDays = Integer.parseInt(String.valueOf(payload.getOrDefault("validDays", "30")));
+
+        if (code.isBlank() || description.isBlank()) {
+            throw ApiException.badRequest("Vui lòng nhập đầy đủ mã và mô tả khuyến mãi");
+        }
+        if (voucherRepository.findByCodeIgnoreCase(code).isPresent()) {
+            throw ApiException.conflict("Mã giảm giá " + code + " đã tồn tại");
+        }
+
+        Voucher v = new Voucher();
+        v.setCode(code);
+        v.setDescription(description);
+        v.setDiscountType(discountType);
+        v.setDiscountValue(discountValue);
+        if (!maxRaw.isBlank()) {
+            v.setMaxDiscountAmount(new BigDecimal(maxRaw));
+        }
+        v.setMinOrderAmount(minOrder);
+        v.setUsageLimit(usageLimit);
+        v.setExpiresAt(Instant.now().plus(validDays, ChronoUnit.DAYS));
+        v.setActive(true);
+        Voucher saved = voucherRepository.save(v);
+
+        recordAudit(actorUserId, "CREATE_VOUCHER", code, "Phát hành mã giảm giá: " + description);
+        return saved;
+    }
+
+    @Transactional
+    public Voucher toggleVoucher(String actorUserId, UUID voucherId) {
+        Voucher v = voucherRepository.findById(voucherId)
+                .orElseThrow(() -> ApiException.notFound("Không tìm thấy mã giảm giá"));
+        v.setActive(!v.isActive());
+        Voucher saved = voucherRepository.save(v);
+        recordAudit(actorUserId, "TOGGLE_VOUCHER", v.getCode(),
+                (v.isActive() ? "Kích hoạt lại" : "Tạm ngưng") + " mã giảm giá " + v.getCode());
+        return saved;
+    }
+
+    @Transactional(readOnly = true)
+    public List<AuditLog> getRecentAuditLogs() {
+        return auditLogRepository.findTop50ByOrderByCreatedAtDesc();
     }
 }

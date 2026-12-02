@@ -1,6 +1,7 @@
 package com.example.flightbooking.dto;
 
 import com.example.flightbooking.entity.Flight;
+import com.example.flightbooking.entity.FlightOperationalStatus;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -19,6 +20,7 @@ public class FlightSearchResult {
     private BigDecimal price;
     private long availableSeats;
     private int totalSeats;
+    private FlightOperationalStatus operationalStatus;
 
     public FlightSearchResult(Flight flight, BigDecimal dynamicPrice, long availableSeats) {
         this.id = flight.getId().toString();
@@ -34,6 +36,7 @@ public class FlightSearchResult {
         this.price = dynamicPrice;
         this.availableSeats = availableSeats;
         this.totalSeats = flight.getTotalSeats() != null ? flight.getTotalSeats() : 60;
+        this.operationalStatus = flight.getOperationalStatus();
     }
 
     public String getId() { return id; }
@@ -49,4 +52,5 @@ public class FlightSearchResult {
     public BigDecimal getPrice() { return price; }
     public long getAvailableSeats() { return availableSeats; }
     public int getTotalSeats() { return totalSeats; }
+    public FlightOperationalStatus getOperationalStatus() { return operationalStatus; }
 }

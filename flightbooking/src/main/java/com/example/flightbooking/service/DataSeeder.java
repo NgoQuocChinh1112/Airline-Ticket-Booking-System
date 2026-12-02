@@ -25,6 +25,7 @@ public class DataSeeder implements CommandLineRunner {
     private final FlightSeatRepository flightSeatRepository;
     private final PricingRepository pricingRepository;
     private final AncillaryItemRepository ancillaryItemRepository;
+    private final VoucherRepository voucherRepository;
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
 
@@ -34,6 +35,7 @@ public class DataSeeder implements CommandLineRunner {
                       FlightSeatRepository flightSeatRepository,
                       PricingRepository pricingRepository,
                       AncillaryItemRepository ancillaryItemRepository,
+                      VoucherRepository voucherRepository,
                       UserRepository userRepository,
                       PasswordEncoder passwordEncoder) {
         this.airportRepository = airportRepository;
@@ -42,6 +44,7 @@ public class DataSeeder implements CommandLineRunner {
         this.flightSeatRepository = flightSeatRepository;
         this.pricingRepository = pricingRepository;
         this.ancillaryItemRepository = ancillaryItemRepository;
+        this.voucherRepository = voucherRepository;
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
     }
@@ -50,6 +53,7 @@ public class DataSeeder implements CommandLineRunner {
     public void run(String... args) {
         seedUsers();
         seedAncillaries();
+        seedVouchers();
 
         if (flightRepository.count() > 0) {
             log.info("Dữ liệu chuyến bay đã tồn tại, bỏ qua seed.");
@@ -116,6 +120,40 @@ public class DataSeeder implements CommandLineRunner {
         }
     }
 
+    private void seedVouchers() {
+        if (voucherRepository.count() == 0) {
+            Voucher v1 = new Voucher();
+            v1.setCode("SKY2026");
+            v1.setDescription("Giảm 10% tối đa 300.000đ cho mọi chặng bay nội địa");
+            v1.setDiscountType("PERCENT");
+            v1.setDiscountValue(new BigDecimal("10"));
+            v1.setMaxDiscountAmount(new BigDecimal("300000"));
+            v1.setMinOrderAmount(new BigDecimal("800000"));
+            v1.setUsageLimit(200);
+            v1.setExpiresAt(Instant.now().plus(90, ChronoUnit.DAYS));
+
+            Voucher v2 = new Voucher();
+            v2.setCode("UET2026");
+            v2.setDescription("Ưu đãi sinh viên UET — Giảm thẳng 200.000đ");
+            v2.setDiscountType("FIXED");
+            v2.setDiscountValue(new BigDecimal("200000"));
+            v2.setMinOrderAmount(new BigDecimal("1000000"));
+            v2.setUsageLimit(150);
+            v2.setExpiresAt(Instant.now().plus(90, ChronoUnit.DAYS));
+
+            Voucher v3 = new Voucher();
+            v3.setCode("VIP500K");
+            v3.setDescription("Giảm 500.000đ cho đặt vé khứ hồi hoặc hạng Thương gia");
+            v3.setDiscountType("FIXED");
+            v3.setDiscountValue(new BigDecimal("500000"));
+            v3.setMinOrderAmount(new BigDecimal("2500000"));
+            v3.setUsageLimit(80);
+            v3.setExpiresAt(Instant.now().plus(60, ChronoUnit.DAYS));
+
+            voucherRepository.saveAll(List.of(v1, v2, v3));
+        }
+    }
+
     private void createFlightWithSeats(String flightNumber, String airlineName, Aircraft aircraft,
                                        Airport source, Airport dest, Instant departureTime,
                                        long durationHours) {
@@ -129,6 +167,7 @@ public class DataSeeder implements CommandLineRunner {
         flight.setArrivalTime(departureTime.plus(durationHours, ChronoUnit.HOURS));
         flight.setTotalSeats(60);
         flight.setAvailableSeats(60);
+        flight.setOperationalStatus(FlightOperationalStatus.SCHEDULED);
 
         flight = flightRepository.save(flight);
 
