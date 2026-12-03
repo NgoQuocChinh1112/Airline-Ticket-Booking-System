@@ -11,6 +11,8 @@ import com.example.flightbooking.exception.ApiException;
 import com.example.flightbooking.repository.AirportRepository;
 import com.example.flightbooking.repository.FlightRepository;
 import com.example.flightbooking.repository.FlightSeatRepository;
+
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -46,6 +48,7 @@ public class FlightService {
         this.pricingService = pricingService;
     }
 
+    @Cacheable(cacheNames = "flight-search")
     public List<FlightSearchResult> search(String sourceCode,
                                            String destCode,
                                            String departureDate,
@@ -107,6 +110,7 @@ public class FlightService {
         return results;
     }
 
+    @Cacheable(cacheNames = "calendar-prices")
     public List<CalendarPriceDto> getCalendarLowestPrices(String sourceCode,
                                                           String destCode,
                                                           String centerDateStr,

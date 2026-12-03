@@ -32,6 +32,7 @@ public class AdminService {
     private final TransactionRepository transactionRepository;
     private final VoucherRepository voucherRepository;
     private final AuditLogRepository auditLogRepository;
+    private final CacheInvalidationService cacheInvalidationService;
 
     public AdminService(FlightRepository flightRepository,
                         FlightSeatRepository flightSeatRepository,
@@ -45,7 +46,8 @@ public class AdminService {
                         PricingService pricingService,
                         TransactionRepository transactionRepository,
                         VoucherRepository voucherRepository,
-                        AuditLogRepository auditLogRepository) {
+                        AuditLogRepository auditLogRepository,
+                        CacheInvalidationService cacheInvalidationService) {
         this.flightRepository = flightRepository;
         this.flightSeatRepository = flightSeatRepository;
         this.airportRepository = airportRepository;
@@ -59,6 +61,7 @@ public class AdminService {
         this.transactionRepository = transactionRepository;
         this.voucherRepository = voucherRepository;
         this.auditLogRepository = auditLogRepository;
+        this.cacheInvalidationService = cacheInvalidationService;
     }
 
     private void recordAudit(String actorUserId, String action, String targetCode, String details) {
@@ -241,8 +244,18 @@ public class AdminService {
         if (airportRepository.findByCode(cleanCode).isPresent()) {
             throw ApiException.conflict("Mã sân bay " + cleanCode + " đã tồn tại");
         }
-        Airport saved = airportRepository.save(new Airport(cleanCode, name.trim(), city.trim()));
-        recordAudit(actorUserId, "CREATE_AIRPORT", cleanCode, "Thêm sân bay " + name + " (" + city + ")");
+        Airport saved = airportRepository.save(
+                new Airport(cleanCode, name.trim(), city.trim())
+        );
+        // Evict airport cache only after the database transaction commits
+        cacheInvalidationService.evictAirportListAfterCommit();
+        recordAudit(
+                actorUserId,
+                "CREATE_AIRPORT",
+                cleanCode,
+                "Thêm sân bay " + name + " (" + city + ")"
+        );
+
         return saved;
     }
 
