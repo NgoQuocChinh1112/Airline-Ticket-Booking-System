@@ -30,6 +30,7 @@ public class BookingService {
     private final PricingService pricingService;
     private final VoucherService voucherService;
     private final long holdSeconds;
+    private final CacheInvalidationService cacheInvalidationService;
 
     public BookingService(FlightRepository flightRepository,
                           FlightSeatRepository flightSeatRepository,
@@ -41,7 +42,8 @@ public class BookingService {
                           RedisLockService redisLockService,
                           PricingService pricingService,
                           VoucherService voucherService,
-                          @Value("${app.seat-hold-seconds}") long holdSeconds) {
+                          @Value("${app.seat-hold-seconds}") long holdSeconds,
+                          CacheInvalidationService cacheInvalidationService) {
         this.flightRepository = flightRepository;
         this.flightSeatRepository = flightSeatRepository;
         this.bookingRepository = bookingRepository;
@@ -53,6 +55,7 @@ public class BookingService {
         this.pricingService = pricingService;
         this.voucherService = voucherService;
         this.holdSeconds = holdSeconds;
+        this.cacheInvalidationService = cacheInvalidationService;
     }
 
     @Transactional
@@ -103,7 +106,10 @@ public class BookingService {
             seat.setHeldBy(userId);
             seat.setHeldUntil(newExpiry);
 
-            return flightSeatRepository.save(seat);
+            FlightSeat savedSeat = flightSeatRepository.save(seat);
+            // Ghế chuyển sang HELD, cần cập nhật kết quả tìm kiếm và giá vé.
+            cacheInvalidationService.evictFlightReadCachesAfterCommit();
+            return savedSeat;
         } catch (RuntimeException ex) {
             redisLockService.releaseSeatLock(req.getFlightId(), req.getSeatId(), userId);
             throw ex;
@@ -114,12 +120,16 @@ public class BookingService {
     public Booking createBooking(String userId, CreateBookingRequest req) {
         Booking booking = buildAndSaveSingleLeg(userId, req, null);
         if (req.getVoucherCode() != null && !req.getVoucherCode().isBlank()) {
-            BigDecimal discount = voucherService.applyAndConsumeVoucher(req.getVoucherCode(), booking.getTotalPrice());
+            BigDecimal discount = voucherService.applyAndConsumeVoucher(
+                    req.getVoucherCode(), booking.getTotalPrice());
             booking.setVoucherCode(req.getVoucherCode().trim().toUpperCase());
             booking.setDiscountAmount(discount);
-            booking.setTotalPrice(booking.getTotalPrice().subtract(discount).max(BigDecimal.ZERO));
+            booking.setTotalPrice(
+                    booking.getTotalPrice().subtract(discount).max(BigDecimal.ZERO));
             booking = bookingRepository.save(booking);
         }
+        // Đảm bảo Cache được xóa nếu quá trình tạo Booking làm thay đổi tình trạng ghế.
+        cacheInvalidationService.evictFlightReadCachesAfterCommit();
         return booking;
     }
 
@@ -139,6 +149,8 @@ public class BookingService {
             outbound.setTotalPrice(outbound.getTotalPrice().subtract(discount).max(BigDecimal.ZERO));
             outbound = bookingRepository.save(outbound);
         }
+        // Xóa Cache sau khi hoàn thành việc tạo cả hai chặng.
+        cacheInvalidationService.evictFlightReadCachesAfterCommit();
 
         return new RoundTripBookingResponse(groupCode, outbound, returnLeg);
     }
@@ -345,7 +357,10 @@ public class BookingService {
         }
 
         booking.setStatus(BookingStatus.CONFIRMED);
-        return bookingRepository.save(booking);
+        Booking savedBooking = bookingRepository.save(booking);
+        // Xóa Cache sau khi trạng thái ghế và Booking được cập nhật.
+        cacheInvalidationService.evictFlightReadCachesAfterCommit();
+        return savedBooking;
     }
 
     @Transactional
@@ -489,6 +504,8 @@ public class BookingService {
                 paymentRepository.save(payment);
             }
         }
+        // Ghế có thể đã được giải phóng về AVAILABLE.
+        cacheInvalidationService.evictFlightReadCachesAfterCommit();
     }
 
     @Transactional
@@ -507,6 +524,8 @@ public class BookingService {
             flightSeatRepository.save(seat);
 
             redisLockService.releaseSeatLock(flightId.toString(), seatId.toString(), userId);
+            // Ghế đã trở lại AVAILABLE.
+            cacheInvalidationService.evictFlightReadCachesAfterCommit();
         }
     }
 

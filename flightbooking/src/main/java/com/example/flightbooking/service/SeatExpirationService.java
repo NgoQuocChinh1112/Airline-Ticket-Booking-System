@@ -23,15 +23,18 @@ public class SeatExpirationService {
     private final BookingRepository bookingRepository;
     private final FlightRepository flightRepository;
     private final RedisLockService redisLockService;
+    private final CacheInvalidationService cacheInvalidationService;
 
     public SeatExpirationService(FlightSeatRepository flightSeatRepository,
                                  BookingRepository bookingRepository,
                                  FlightRepository flightRepository,
-                                 RedisLockService redisLockService) {
+                                 RedisLockService redisLockService,
+                                 CacheInvalidationService cacheInvalidationService) {
         this.flightSeatRepository = flightSeatRepository;
         this.bookingRepository = bookingRepository;
         this.flightRepository = flightRepository;
         this.redisLockService = redisLockService;
+        this.cacheInvalidationService = cacheInvalidationService;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -88,6 +91,8 @@ public class SeatExpirationService {
             }
         }
 
+        // Xóa Cache sau khi giải phóng ghế hết hạn và xử lý các Booking liên quan.
+        cacheInvalidationService.evictFlightReadCachesAfterCommit();
         log.info("Đã nhả ghế hết hạn {} (flight {})", seat.getSeatNumber(), flightId);
         return true;
     }

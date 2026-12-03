@@ -189,6 +189,8 @@ public class AdminService {
 
         recordAudit(actorUserId, "CREATE_FLIGHT", flightNumber,
                 "Mở bán chuyến bay " + airlineName + " (" + sourceCode + " → " + destCode + ")");
+        // Xóa Cache tìm kiếm sau khi transaction tạo chuyến bay commit thành công.
+        cacheInvalidationService.evictFlightReadCachesAfterCommit();
         return new FlightSearchResult(flight, economyPrice, 60);
     }
 
@@ -210,7 +212,8 @@ public class AdminService {
 
         recordAudit(actorUserId, "UPDATE_FLIGHT_STATUS", flight.getFlightNumber(),
                 "Đổi trạng thái chuyến bay từ " + oldStatus + " → " + nextStatus);
-
+        // Xóa Cache vì trạng thái chuyến bay ảnh hưởng đến kết quả tìm kiếm.
+        cacheInvalidationService.evictFlightReadCachesAfterCommit();
         return new FlightSearchResult(
                 flight,
                 pricingService.calculateCurrentPrice(flight.getId()),
@@ -236,6 +239,8 @@ public class AdminService {
         flightRepository.delete(flight);
 
         recordAudit(actorUserId, "DELETE_FLIGHT", flightNo, "Xóa chuyến bay khỏi lịch khai thác");
+        // Xóa Cache sau khi xóa chuyến bay thành công.
+        cacheInvalidationService.evictFlightReadCachesAfterCommit();
     }
 
     @Transactional
