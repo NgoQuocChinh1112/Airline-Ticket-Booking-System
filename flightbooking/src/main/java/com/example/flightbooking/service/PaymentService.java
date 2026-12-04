@@ -6,14 +6,22 @@ import com.example.flightbooking.entity.*;
 import com.example.flightbooking.exception.ApiException;
 import com.example.flightbooking.exception.SeatUnavailableAfterPaymentException;
 import com.example.flightbooking.repository.BookingRepository;
+import com.example.flightbooking.repository.PaymentIdempotencyRecordRepository;
 import com.example.flightbooking.repository.PaymentRepository;
 import com.example.flightbooking.repository.TransactionRepository;
+import com.example.flightbooking.repository.UserRepository;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.*;
 
@@ -27,23 +35,98 @@ public class PaymentService {
     private final TransactionRepository transactionRepository;
     private final BookingService bookingService;
     private final VnPayService vnPayService;
+    private final UserRepository userRepository;
+    private final PaymentIdempotencyRecordRepository idempotencyRecordRepository;
+    private final ObjectMapper objectMapper;
 
     public PaymentService(
             PaymentRepository paymentRepository,
             BookingRepository bookingRepository,
             TransactionRepository transactionRepository,
             BookingService bookingService,
-            VnPayService vnPayService
+            VnPayService vnPayService,
+            UserRepository userRepository,
+            PaymentIdempotencyRecordRepository idempotencyRecordRepository,
+            ObjectMapper objectMapper
     ) {
         this.paymentRepository = paymentRepository;
         this.bookingRepository = bookingRepository;
         this.transactionRepository = transactionRepository;
         this.bookingService = bookingService;
         this.vnPayService = vnPayService;
+        this.userRepository = userRepository;
+        this.idempotencyRecordRepository = idempotencyRecordRepository;
+        this.objectMapper = objectMapper;
     }
 
+    /**
+     * Creates a VNPay payment once for the pair (userId, idempotencyKey).
+     * The user row lock serializes concurrent create-payment requests from
+     * the same user. The Payment and idempotency record are committed together.
+     */
     @Transactional
     public PaymentResponse createVnPayPayment(
+            String userId,
+            CreatePaymentRequest request,
+            String clientIp,
+            String idempotencyKey
+    ) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()
+                || idempotencyKey.trim().length() > 128) {
+            throw ApiException.badRequest("Idempotency-Key không hợp lệ");
+        }
+        if (userId == null || userId.isBlank()) {
+            throw ApiException.badRequest("userId không hợp lệ");
+        }
+
+        UUID userUuid;
+        try {
+            userUuid = UUID.fromString(userId);
+        } catch (IllegalArgumentException ex) {
+            throw ApiException.badRequest("userId không hợp lệ");
+        }
+
+        String normalizedKey = idempotencyKey.trim();
+        String requestHash = calculateRequestHash(request);
+
+        // Lock the user row until this transaction completes. A second request
+        // from the same user waits, then sees the first request's saved record.
+        userRepository.findByIdForUpdate(userUuid)
+                .orElseThrow(() -> ApiException.notFound("Không tìm thấy người dùng"));
+
+        PaymentIdempotencyRecord existingRecord = idempotencyRecordRepository
+                .findByUserIdAndIdempotencyKey(userUuid, normalizedKey)
+                .orElse(null);
+
+        if (existingRecord != null) {
+            if (!MessageDigest.isEqual(
+                    existingRecord.getRequestHash().getBytes(StandardCharsets.US_ASCII),
+                    requestHash.getBytes(StandardCharsets.US_ASCII))) {
+                throw ApiException.conflict(
+                        "Idempotency-Key đã được sử dụng cho một yêu cầu thanh toán khác"
+                );
+            }
+            return replayPaymentResponse(existingRecord);
+        }
+
+        PaymentResponse response = createVnPayPaymentInternal(userId, request, clientIp);
+
+        PaymentIdempotencyRecord record = new PaymentIdempotencyRecord();
+        record.setUserId(userUuid);
+        record.setIdempotencyKey(normalizedKey);
+        record.setRequestHash(requestHash);
+        try {
+            record.setResponseJson(objectMapper.writeValueAsString(response));
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Không thể lưu phản hồi Idempotency", ex);
+        }
+        idempotencyRecordRepository.save(record);
+
+        return response;
+    }
+
+    /** Original payment-creation business flow, now called inside the idempotent transaction. */
+    private PaymentResponse createVnPayPaymentInternal(
             String userId,
             CreatePaymentRequest request,
             String clientIp
@@ -166,6 +249,85 @@ public class PaymentService {
 
         String checkoutUrl = vnPayService.createPaymentUrl(payment, clientIp);
         return new PaymentResponse(payment, checkoutUrl);
+    }
+
+    /**
+     * Reuses the original payment for a repeated key. For a still-pending payment,
+     * it returns the exact checkout URL saved for the first request. If payment
+     * state has since changed, it returns the current persisted payment state.
+     */
+    private PaymentResponse replayPaymentResponse(PaymentIdempotencyRecord record) {
+        try {
+            JsonNode savedResponse = objectMapper.readTree(record.getResponseJson());
+            JsonNode idNode = savedResponse.get("id");
+            if (idNode == null || idNode.isNull() || idNode.asText().isBlank()) {
+                throw new IllegalStateException("Phản hồi Idempotency không chứa Payment ID");
+            }
+
+            UUID paymentId = UUID.fromString(idNode.asText());
+            Payment payment = paymentRepository.findById(paymentId)
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Bản ghi Idempotency tham chiếu đến Payment không tồn tại: " + paymentId
+                    ));
+
+            if (!payment.getBooking().getUser().getId().equals(record.getUserId())) {
+                throw new IllegalStateException("Payment không thuộc người dùng của Idempotency record");
+            }
+
+            if (payment.getStatus() == PaymentStatus.PENDING) {
+                if (!payment.getExpiresAt().isAfter(Instant.now())) {
+                    payment.setStatus(PaymentStatus.EXPIRED);
+                    paymentRepository.save(payment);
+                    return new PaymentResponse(payment);
+                }
+
+                JsonNode checkoutUrlNode = savedResponse.get("checkoutUrl");
+                if (checkoutUrlNode == null || checkoutUrlNode.isNull()
+                        || checkoutUrlNode.asText().isBlank()) {
+                    throw new IllegalStateException(
+                            "Phản hồi Idempotency không chứa checkoutUrl cho Payment đang chờ"
+                    );
+                }
+                return new PaymentResponse(payment, checkoutUrlNode.asText());
+            }
+
+            // A later IPN may have changed the payment to PAID/FAILED/etc.
+            // Never return an old checkout link once the payment is no longer pending.
+            return new PaymentResponse(payment);
+
+        } catch (JsonProcessingException | IllegalArgumentException ex) {
+            throw new IllegalStateException("Không thể khôi phục phản hồi Idempotency", ex);
+        }
+    }
+
+    private String calculateRequestHash(CreatePaymentRequest request) {
+        if (request == null) {
+            throw ApiException.badRequest("Thiếu dữ liệu thanh toán");
+        }
+
+        String bookingId = normalize(request.getBookingId());
+        String bookingGroupCode = normalize(request.getBookingGroupCode());
+        if (bookingId.isEmpty() && bookingGroupCode.isEmpty()) {
+            throw ApiException.badRequest("Thiếu bookingId hoặc bookingGroupCode");
+        }
+
+        // Include both request selectors so any meaningful body change with the
+        // same key is rejected, even if one selector would otherwise take priority.
+        String canonicalRequest = "provider=VNPAY\n"
+                + "bookingId=" + bookingId + "\n"
+                + "bookingGroupCode=" + bookingGroupCode;
+
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(canonicalRequest.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("Không thể tạo SHA-256 hash", ex);
+        }
+    }
+
+    private String normalize(String value) {
+        return value == null ? "" : value.trim();
     }
 
     @Transactional
