@@ -10,9 +10,9 @@ import com.example.flightbooking.repository.PaymentIdempotencyRecordRepository;
 import com.example.flightbooking.repository.PaymentRepository;
 import com.example.flightbooking.repository.TransactionRepository;
 import com.example.flightbooking.repository.UserRepository;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -37,7 +37,7 @@ public class PaymentService {
     private final VnPayService vnPayService;
     private final UserRepository userRepository;
     private final PaymentIdempotencyRecordRepository idempotencyRecordRepository;
-    private final ObjectMapper objectMapper;
+    private final JsonMapper objectMapper;
 
     public PaymentService(
             PaymentRepository paymentRepository,
@@ -47,7 +47,7 @@ public class PaymentService {
             VnPayService vnPayService,
             UserRepository userRepository,
             PaymentIdempotencyRecordRepository idempotencyRecordRepository,
-            ObjectMapper objectMapper
+            JsonMapper objectMapper
     ) {
         this.paymentRepository = paymentRepository;
         this.bookingRepository = bookingRepository;
@@ -117,7 +117,7 @@ public class PaymentService {
         record.setRequestHash(requestHash);
         try {
             record.setResponseJson(objectMapper.writeValueAsString(response));
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("Không thể lưu phản hồi Idempotency", ex);
         }
         idempotencyRecordRepository.save(record);
@@ -295,7 +295,7 @@ public class PaymentService {
             // Never return an old checkout link once the payment is no longer pending.
             return new PaymentResponse(payment);
 
-        } catch (JsonProcessingException | IllegalArgumentException ex) {
+        } catch (JacksonException | IllegalArgumentException ex) {
             throw new IllegalStateException("Không thể khôi phục phản hồi Idempotency", ex);
         }
     }
