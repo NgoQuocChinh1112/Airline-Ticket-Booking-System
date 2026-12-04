@@ -372,6 +372,7 @@ public class PaymentService {
 
     @Transactional
     public Map<String, String> processVnPayIpn(Map<String, String> parameters) {
+        // 1. Xác thực chữ ký trước khi xử lý dữ liệu.
         if (!vnPayService.isValidSignature(parameters)) {
             return ipnResponse("97", "Invalid Checksum");
         }
@@ -382,15 +383,23 @@ public class PaymentService {
         String responseCode = parameters.get("vnp_ResponseCode");
         String transactionStatus = parameters.get("vnp_TransactionStatus");
 
-        if (paymentCode == null || paymentCode.isBlank() || amount == null || amount.isBlank()) {
+        if (paymentCode == null || paymentCode.isBlank()
+                || amount == null || amount.isBlank()
+                || responseCode == null || responseCode.isBlank()
+                || transactionStatus == null || transactionStatus.isBlank()) {
             return ipnResponse("99", "Missing payment data");
         }
 
-        Payment payment = paymentRepository.findByPaymentCodeForUpdate(paymentCode).orElse(null);
+        // 2. Khóa Payment để tránh hai IPN cùng xử lý một giao dịch.
+        Payment payment = paymentRepository
+                .findByPaymentCodeForUpdate(paymentCode)
+                .orElse(null);
+
         if (payment == null) {
             return ipnResponse("01", "Order Not Found");
         }
 
+        // 3. Kiểm tra số tiền.
         String expectedAmount = payment.getAmount()
                 .movePointRight(2)
                 .toBigIntegerExact()
@@ -400,25 +409,48 @@ public class PaymentService {
             return ipnResponse("04", "Invalid amount");
         }
 
-        if (payment.getStatus() != PaymentStatus.PENDING) {
+        boolean paymentSucceeded =
+                "00".equals(responseCode)
+                        && "00".equals(transactionStatus);
+
+        // 4. Những trạng thái đã xử lý xong không được chạy lại.
+        if (payment.getStatus() == PaymentStatus.PAID
+                || payment.getStatus() == PaymentStatus.REFUND_REQUIRED
+                || payment.getStatus() == PaymentStatus.REFUNDED) {
             return ipnResponse("02", "Order already confirmed");
         }
 
-        boolean paymentSucceeded = "00".equals(responseCode) && "00".equals(transactionStatus);
+        // FAILED và EXPIRED chỉ được xử lý tiếp nếu VNPay báo đã thu tiền.
+        // Trường hợp callback thất bại gửi lặp thì trả về 02.
+        if (payment.getStatus() != PaymentStatus.PENDING
+                && !(paymentSucceeded
+                && (payment.getStatus() == PaymentStatus.FAILED
+                || payment.getStatus() == PaymentStatus.EXPIRED))) {
+            return ipnResponse("02", "Order already confirmed");
+        }
 
+        // 5. Giao dịch thất bại.
         if (!paymentSucceeded) {
             if (transactionNumber != null && !transactionNumber.isBlank()) {
                 payment.setGatewayTransactionId(transactionNumber);
             }
+
             payment.setStatus(PaymentStatus.FAILED);
             paymentRepository.save(payment);
 
-            saveTransactionLog(payment.getBooking(), payment.getAmount(), "VNPAY",
-                    TransactionStatus.FAILED, transactionNumber, parameters.toString());
+            saveTransactionLog(
+                    payment.getBooking(),
+                    payment.getAmount(),
+                    "VNPAY",
+                    TransactionStatus.FAILED,
+                    transactionNumber,
+                    parameters.toString()
+            );
 
             return ipnResponse("00", "Confirm Success");
         }
 
+        // 6. Giao dịch thành công nhưng thiếu mã giao dịch VNPay.
         if (transactionNumber == null || transactionNumber.isBlank()) {
             return ipnResponse("99", "Missing payment data");
         }
@@ -426,35 +458,121 @@ public class PaymentService {
         payment.setGatewayTransactionId(transactionNumber);
         payment.setPaidAt(Instant.now());
 
+        // 7. Kiểm tra Booking còn có thể được xác nhận không.
+        if (!canAttemptBookingConfirmation(payment)) {
+            String reason =
+                    "Booking đã bị hủy hoặc không còn ở trạng thái có thể xác nhận";
+
+            log.error(
+                    "CẢNH BÁO HOÀN TIỀN: Payment {} đã thanh toán nhưng {}",
+                    paymentCode,
+                    reason
+            );
+
+            markPaymentRefundRequired(
+                    payment,
+                    transactionNumber,
+                    reason,
+                    parameters
+            );
+
+            return ipnResponse("00", "Confirm Success");
+        }
+
+        // 8. Thực hiện xác nhận Booking.
         try {
-            if (payment.getBookingGroupCode() != null && !payment.getBookingGroupCode().isBlank()) {
-                bookingService.confirmBookingGroup(payment.getBookingGroupCode());
+            if (payment.getBookingGroupCode() != null
+                    && !payment.getBookingGroupCode().isBlank()) {
+
+                bookingService.confirmBookingGroup(
+                        payment.getBookingGroupCode()
+                );
+
             } else {
-                bookingService.confirmBooking(payment.getBooking().getId());
+                bookingService.confirmBooking(
+                        payment.getBooking().getId()
+                );
             }
+
             payment.setStatus(PaymentStatus.PAID);
             paymentRepository.save(payment);
 
-            saveTransactionLog(payment.getBooking(), payment.getAmount(), "VNPAY",
-                    TransactionStatus.SUCCESS, transactionNumber, parameters.toString());
+            saveTransactionLog(
+                    payment.getBooking(),
+                    payment.getAmount(),
+                    "VNPAY",
+                    TransactionStatus.SUCCESS,
+                    transactionNumber,
+                    parameters.toString()
+            );
 
         } catch (SeatUnavailableAfterPaymentException ex) {
-            log.error("CẢNH BÁO HOÀN TIỀN: Giao dịch {} đã thanh toán thành công nhưng ghế không còn trống: {}",
-                    paymentCode, ex.getMessage());
+            log.error(
+                    "CẢNH BÁO HOÀN TIỀN: Payment {} đã thanh toán thành công nhưng không thể xác nhận ghế: {}",
+                    paymentCode,
+                    ex.getMessage()
+            );
 
-            payment.setStatus(PaymentStatus.REFUND_REQUIRED);
-            paymentRepository.save(payment);
-
-            Booking booking = payment.getBooking();
-            booking.setStatus(BookingStatus.CANCELLED);
-            bookingRepository.save(booking);
-
-            saveTransactionLog(booking, payment.getAmount(), "VNPAY",
-                    TransactionStatus.REFUND, transactionNumber,
-                    "REFUND_REQUIRED: " + ex.getMessage() + " | Raw: " + parameters);
+            markPaymentRefundRequired(
+                    payment,
+                    transactionNumber,
+                    ex.getMessage(),
+                    parameters
+            );
         }
 
         return ipnResponse("00", "Confirm Success");
+    }
+
+    private boolean canAttemptBookingConfirmation(Payment payment) {
+        List<Booking> bookings;
+
+        String groupCode = payment.getBookingGroupCode();
+
+        if (groupCode != null && !groupCode.isBlank()) {
+            bookings = bookingRepository
+                    .findByBookingGroupCodeOrderByCreatedAtAsc(groupCode);
+        } else {
+            bookings = List.of(payment.getBooking());
+        }
+
+        if (bookings.isEmpty()) {
+            return false;
+        }
+
+        return bookings.stream().allMatch(booking ->
+                booking.getStatus() == BookingStatus.PENDING
+                        || booking.getStatus() == BookingStatus.EXPIRED
+                        || booking.getStatus() == BookingStatus.CONFIRMED
+        );
+    }
+
+    private void markPaymentRefundRequired(
+            Payment payment,
+            String transactionNumber,
+            String reason,
+            Map<String, String> parameters
+    ) {
+        payment.setGatewayTransactionId(transactionNumber);
+        payment.setPaidAt(Instant.now());
+        payment.setStatus(PaymentStatus.REFUND_REQUIRED);
+
+        paymentRepository.save(payment);
+
+        // Hủy toàn bộ Booking liên quan và giải phóng ghế phù hợp.
+        bookingService.cancelBookingsForPaymentRefund(
+                payment.getBooking().getId()
+        );
+
+        saveTransactionLog(
+                payment.getBooking(),
+                payment.getAmount(),
+                "VNPAY",
+                TransactionStatus.REFUND,
+                transactionNumber,
+                "REFUND_REQUIRED: " + reason
+                        + " | Raw: " + parameters
+        );
     }
 
     private void saveTransactionLog(Booking booking, BigDecimal amount, String method,
