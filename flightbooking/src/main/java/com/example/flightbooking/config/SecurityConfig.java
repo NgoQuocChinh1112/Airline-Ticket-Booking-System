@@ -47,6 +47,7 @@ public class SecurityConfig {
                         .requestMatchers("/vouchers/validate").permitAll()
                         .requestMatchers("/bookings/lookup").permitAll()
                         .requestMatchers("/payments/vnpay/ipn", "/payments/vnpay/status/*").permitAll()
+                        .requestMatchers("/payments/resilience/**").permitAll()
                         .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
                         .requestMatchers("/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated()
