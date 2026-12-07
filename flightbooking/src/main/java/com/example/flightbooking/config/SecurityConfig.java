@@ -1,5 +1,6 @@
 package com.example.flightbooking.config;
 
+import com.example.flightbooking.pattern.throttling.ThrottlingFilter;
 import com.example.flightbooking.security.JwtAuthFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -20,9 +21,11 @@ import java.util.List;
 public class SecurityConfig {
 
     private final JwtAuthFilter jwtAuthFilter;
+    private final ThrottlingFilter throttlingFilter;
 
-    public SecurityConfig(JwtAuthFilter jwtAuthFilter) {
+    public SecurityConfig(JwtAuthFilter jwtAuthFilter, ThrottlingFilter throttlingFilter) {
         this.jwtAuthFilter = jwtAuthFilter;
+        this.throttlingFilter = throttlingFilter;
     }
 
     @Bean
@@ -44,10 +47,12 @@ public class SecurityConfig {
                         .requestMatchers("/vouchers/validate").permitAll()
                         .requestMatchers("/bookings/lookup").permitAll()
                         .requestMatchers("/payments/vnpay/ipn", "/payments/vnpay/status/*").permitAll()
+                        .requestMatchers("/payments/resilience/**").permitAll()
                         .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
                         .requestMatchers("/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated()
                 )
+                .addFilterBefore(throttlingFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();

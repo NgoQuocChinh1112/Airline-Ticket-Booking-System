@@ -32,6 +32,7 @@ public class AdminService {
     private final TransactionRepository transactionRepository;
     private final VoucherRepository voucherRepository;
     private final AuditLogRepository auditLogRepository;
+    private final CacheInvalidationService cacheInvalidationService;
 
     public AdminService(FlightRepository flightRepository,
                         FlightSeatRepository flightSeatRepository,
@@ -43,7 +44,10 @@ public class AdminService {
                         UserRepository userRepository,
                         PricingRepository pricingRepository,
                         PricingService pricingService,
-                        TransactionRepository transactionRepository) {
+                        TransactionRepository transactionRepository,
+                        VoucherRepository voucherRepository,
+                        AuditLogRepository auditLogRepository,
+                        CacheInvalidationService cacheInvalidationService) {
         this.flightRepository = flightRepository;
         this.flightSeatRepository = flightSeatRepository;
         this.airportRepository = airportRepository;
@@ -57,6 +61,7 @@ public class AdminService {
         this.transactionRepository = transactionRepository;
         this.voucherRepository = voucherRepository;
         this.auditLogRepository = auditLogRepository;
+        this.cacheInvalidationService = cacheInvalidationService;
     }
 
     private void recordAudit(String actorUserId, String action, String targetCode, String details) {
@@ -184,6 +189,8 @@ public class AdminService {
 
         recordAudit(actorUserId, "CREATE_FLIGHT", flightNumber,
                 "Mở bán chuyến bay " + airlineName + " (" + sourceCode + " → " + destCode + ")");
+        // Xóa Cache tìm kiếm sau khi transaction tạo chuyến bay commit thành công.
+        cacheInvalidationService.evictFlightReadCachesAfterCommit();
         return new FlightSearchResult(flight, economyPrice, 60);
     }
 
@@ -205,7 +212,8 @@ public class AdminService {
 
         recordAudit(actorUserId, "UPDATE_FLIGHT_STATUS", flight.getFlightNumber(),
                 "Đổi trạng thái chuyến bay từ " + oldStatus + " → " + nextStatus);
-
+        // Xóa Cache vì trạng thái chuyến bay ảnh hưởng đến kết quả tìm kiếm.
+        cacheInvalidationService.evictFlightReadCachesAfterCommit();
         return new FlightSearchResult(
                 flight,
                 pricingService.calculateCurrentPrice(flight.getId()),
@@ -231,6 +239,8 @@ public class AdminService {
         flightRepository.delete(flight);
 
         recordAudit(actorUserId, "DELETE_FLIGHT", flightNo, "Xóa chuyến bay khỏi lịch khai thác");
+        // Xóa Cache sau khi xóa chuyến bay thành công.
+        cacheInvalidationService.evictFlightReadCachesAfterCommit();
     }
 
     @Transactional
@@ -239,8 +249,18 @@ public class AdminService {
         if (airportRepository.findByCode(cleanCode).isPresent()) {
             throw ApiException.conflict("Mã sân bay " + cleanCode + " đã tồn tại");
         }
-        Airport saved = airportRepository.save(new Airport(cleanCode, name.trim(), city.trim()));
-        recordAudit(actorUserId, "CREATE_AIRPORT", cleanCode, "Thêm sân bay " + name + " (" + city + ")");
+        Airport saved = airportRepository.save(
+                new Airport(cleanCode, name.trim(), city.trim())
+        );
+        // Evict airport cache only after the database transaction commits
+        cacheInvalidationService.evictAirportListAfterCommit();
+        recordAudit(
+                actorUserId,
+                "CREATE_AIRPORT",
+                cleanCode,
+                "Thêm sân bay " + name + " (" + city + ")"
+        );
+
         return saved;
     }
 
@@ -252,12 +272,14 @@ public class AdminService {
     }
 
     @Transactional
-    public void approveRefund(UUID bookingId) {
-        Booking booking = bookingRepository.findByIdForUpdate(bookingId)
+    public void approveRefund(String actorUserId, UUID bookingId) {
+        Booking booking = bookingRepository.findById(bookingId)
                 .orElseThrow(() -> ApiException.notFound("Không tìm thấy booking"));
 
-        Payment payment = paymentRepository.findByBookingIdForUpdate(bookingId)
-                .orElseThrow(() -> ApiException.notFound("Không tìm thấy giao dịch thanh toán"));
+        Payment payment = bookingService.resolvePaymentForBooking(booking);
+        if (payment == null) {
+            throw ApiException.notFound("Không tìm thấy giao dịch thanh toán");
+        }
 
         if (payment.getStatus() != PaymentStatus.REFUND_REQUIRED) {
             throw ApiException.badRequest("Giao dịch không nằm trong diện chờ hoàn tiền");

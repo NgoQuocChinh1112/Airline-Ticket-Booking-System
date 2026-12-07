@@ -4,9 +4,8 @@ import com.example.flightbooking.dto.CalendarPriceDto;
 import com.example.flightbooking.dto.FlightSearchResult;
 import com.example.flightbooking.entity.Airport;
 import com.example.flightbooking.entity.Flight;
-import com.example.flightbooking.repository.AirportRepository;
+import com.example.flightbooking.service.AirportService;
 import com.example.flightbooking.service.FlightService;
-import org.springframework.data.domain.Sort;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -17,16 +16,16 @@ import java.util.UUID;
 public class FlightController {
 
     private final FlightService flightService;
-    private final AirportRepository airportRepository;
+    private final AirportService airportService;
 
-    public FlightController(FlightService flightService, AirportRepository airportRepository) {
+    public FlightController(FlightService flightService, AirportService airportService) {
         this.flightService = flightService;
-        this.airportRepository = airportRepository;
+        this.airportService = airportService;
     }
 
     @GetMapping("/airports")
     public List<Airport> getAirports() {
-        return airportRepository.findAll(Sort.by(Sort.Direction.ASC, "code"));
+        return airportService.getAllAirports();
     }
 
     @GetMapping("/search")

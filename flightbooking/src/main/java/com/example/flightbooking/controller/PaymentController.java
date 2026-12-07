@@ -4,7 +4,6 @@ import com.example.flightbooking.dto.CreatePaymentRequest;
 import com.example.flightbooking.dto.PaymentResponse;
 import com.example.flightbooking.exception.ApiException;
 import com.example.flightbooking.service.PaymentService;
-
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
@@ -30,19 +29,21 @@ public class PaymentController {
     public PaymentResponse createPayment(
             Authentication authentication,
             @Valid @RequestBody CreatePaymentRequest request,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
             HttpServletRequest httpRequest
     ) {
         String userId = (String) authentication.getPrincipal();
 
         String clientIp = httpRequest.getHeader("X-Forwarded-For");
-
         if (clientIp == null || clientIp.isBlank()) {
             clientIp = httpRequest.getRemoteAddr();
         } else {
             clientIp = clientIp.split(",")[0].trim();
         }
 
-        return paymentService.createVnPayPayment(userId, request, clientIp);
+        return paymentService.createVnPayPayment(
+                userId, request, clientIp, idempotencyKey
+        );
     }
 
     @PostMapping("/{paymentCode}/sandbox/complete")
@@ -51,13 +52,11 @@ public class PaymentController {
             @PathVariable String paymentCode
     ) {
         String userId = (String) authentication.getPrincipal();
-
         return paymentService.completeSandboxPayment(userId, paymentCode);
     }
 
     /**
-     * IPN do VNPay gọi. Luôn phải trả JSON {"RspCode": "...", "Message": "..."}.
-     * Mọi kết quả nghiệp vụ (97/01/04/02/00) do PaymentService quyết định.
+     * VNPay IPN endpoint. The response format remains {"RspCode": "...", "Message": "..."}.
      */
     @GetMapping("/vnpay/ipn")
     public Map<String, String> handleVnPayIpn(@RequestParam Map<String, String> parameters) {

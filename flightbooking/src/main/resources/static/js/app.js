@@ -67,6 +67,7 @@ const state = {
     pnrCode: null,
     paymentCode: null,
     checkoutUrl: null,
+    pendingPayment: null,
     cachedBookings: [],
     adminBookingsCache: []
 };
@@ -86,19 +87,128 @@ const OP_STATUS_LABELS = {
     CANCELLED: 'Đã hủy'
 };
 
+function savePendingPayment(requestBody, bookingInfo) {
+    const pending = {
+        requestBody,
+        idempotencyKey: crypto.randomUUID(),
+        bookingId: bookingInfo.bookingId,
+        bookingGroupCode: bookingInfo.bookingGroupCode || null,
+        pnrCode: bookingInfo.pnrCode || null,
+        amount: bookingInfo.amount
+    };
+
+    sessionStorage.setItem(
+        'sb_pending_payment',
+        JSON.stringify(pending)
+    );
+
+    state.pendingPayment = pending;
+    return pending;
+}
+
+function getPendingPayment() {
+    if (state.pendingPayment) {
+        return state.pendingPayment;
+    }
+
+    const raw = sessionStorage.getItem('sb_pending_payment');
+
+    if (!raw) return null;
+
+    try {
+        const pending = JSON.parse(raw);
+
+        if (!pending.requestBody || !pending.idempotencyKey) {
+            throw new Error('Dữ liệu thanh toán không hợp lệ');
+        }
+
+        state.pendingPayment = pending;
+        return pending;
+    } catch (error) {
+        console.error('Không thể khôi phục yêu cầu thanh toán:', error);
+        sessionStorage.removeItem('sb_pending_payment');
+        return null;
+    }
+}
+
+function clearPendingPayment() {
+    state.pendingPayment = null;
+    sessionStorage.removeItem('sb_pending_payment');
+}
+
+async function submitPendingPayment(pending) {
+    const payment = await api(
+        '/payments',
+        'POST',
+        pending.requestBody,
+        true,
+        {
+            'Idempotency-Key': pending.idempotencyKey
+        }
+    );
+
+    if (!payment || !payment.paymentCode) {
+        throw new Error(
+            'Không nhận được mã thanh toán. Vui lòng thử lại.'
+        );
+    }
+
+    // Chỉ xóa khóa sau khi server trả về kết quả hợp lệ.
+    clearPendingPayment();
+
+    state.bookingId = pending.bookingId;
+    state.bookingGroupCode = pending.bookingGroupCode || null;
+    state.pnrCode = pending.pnrCode;
+    state.paymentCode = payment.paymentCode;
+    state.checkoutUrl = payment.checkoutUrl;
+
+    const pnrLabel = pending.bookingGroupCode
+        ? `${pending.bookingGroupCode} (${pending.pnrCode})`
+        : pending.pnrCode || 'N/A';
+
+    document.getElementById('payPnrText').textContent = pnrLabel;
+    document.getElementById('payCodeText').textContent = payment.paymentCode;
+    document.getElementById('payAmountText').textContent =
+        formatVND(pending.amount);
+
+    document.getElementById('paymentSection').classList.remove('hidden');
+
+    updateStepper(4);
+
+    document.getElementById('paymentSection').scrollIntoView({
+        behavior: 'smooth'
+    });
+
+    return payment;
+}
+
 // ==================== HTTP CLIENT, LOADING & TOAST ====================
-async function api(path, method = 'GET', body = null, auth = false) {
-    const headers = { 'Content-Type': 'application/json' };
+async function api(
+    path,
+    method = 'GET',
+    body = null,
+    auth = false,
+    extraHeaders = {}
+) {
+    const headers = {
+        'Content-Type': 'application/json',
+        ...extraHeaders
+    };
+
     if (auth && state.token) {
         headers['Authorization'] = 'Bearer ' + state.token;
     }
+
     const res = await fetch(API_BASE + path, {
         method,
         headers,
         body: body ? JSON.stringify(body) : undefined
     });
+
     if (res.status === 204) return null;
+
     const data = await res.json().catch(() => ({}));
+
     if (!res.ok) {
         if (res.status === 401 && auth) {
             logout(false);
@@ -106,6 +216,7 @@ async function api(path, method = 'GET', body = null, auth = false) {
         }
         throw new Error(data.message || `Lỗi hệ thống (${res.status})`);
     }
+
     return data;
 }
 
@@ -437,6 +548,7 @@ async function releaseAbandonedSeatsSilently() {
 }
 
 function resetCheckoutWorkspace() {
+    clearPendingPayment();
     stopHoldCountdown();
     state.selectedSeats = [];
     state.oneWayPassengers = [];
@@ -1231,6 +1343,49 @@ function recalcInvoice() {
 
 // ==================== BOOKING & PAYMENT ====================
 async function createBooking(btnEl) {
+    const pendingInMemory = state.pendingPayment;
+    const pending = getPendingPayment();
+
+    if (pending) {
+        let shouldResume = Boolean(pendingInMemory);
+
+        // Nếu khôi phục từ sessionStorage sau khi tải lại trang,
+        // hỏi người dùng trước khi tiếp tục yêu cầu cũ.
+        if (!shouldResume) {
+            shouldResume = await askConfirm({
+                title: 'Phát hiện yêu cầu thanh toán trước đó',
+                message:
+                    'Bạn có một yêu cầu thanh toán chưa nhận được kết quả. ' +
+                    'Chọn Tiếp tục để gửi lại yêu cầu cũ bằng cùng Idempotency-Key. ' +
+                    'Chọn Hủy để bỏ qua và bắt đầu đặt vé mới.',
+                confirmText: 'Tiếp tục yêu cầu cũ',
+                danger: false
+            });
+        }
+
+        if (shouldResume) {
+            await withButtonLoading(btnEl, async () => {
+                try {
+                    await submitPendingPayment(pending);
+                    notify(
+                        'Đã khôi phục yêu cầu thanh toán trước đó.',
+                        'success'
+                    );
+                } catch (err) {
+                    notify(err.message, 'error');
+                }
+            });
+
+            return;
+        }
+
+        clearPendingPayment();
+        notify(
+            'Đã bỏ qua yêu cầu thanh toán cũ. Booking trước đó có thể vẫn đang chờ thanh toán.',
+            'info'
+        );
+    }
+
     const voucherCode = state.appliedVoucher ? state.appliedVoucher.code : null;
 
     if (state.tripType === 'ROUND_TRIP') {
@@ -1287,24 +1442,24 @@ async function createBooking(btnEl) {
                     voucherCode
                 }, true);
 
-                const payment = await api('/payments', 'POST', {
-                    bookingGroupCode: rtRes.bookingGroupCode
-                }, true);
+                const pending = savePendingPayment(
+                    {
+                        bookingGroupCode: rtRes.bookingGroupCode
+                    },
+                    {
+                        bookingId: rtRes.outbound.id,
+                        bookingGroupCode: rtRes.bookingGroupCode,
+                        pnrCode: `${rtRes.outbound.pnrCode} & ${rtRes.returnLeg.pnrCode}`,
+                        amount: rtRes.combinedTotalPrice
+                    }
+                );
 
-                state.bookingId = rtRes.outbound.id;
-                state.bookingGroupCode = rtRes.bookingGroupCode;
-                state.pnrCode = `${rtRes.outbound.pnrCode} & ${rtRes.returnLeg.pnrCode}`;
-                state.paymentCode = payment.paymentCode;
-                state.checkoutUrl = payment.checkoutUrl;
+                await submitPendingPayment(pending);
 
-                document.getElementById('payPnrText').textContent = `${rtRes.bookingGroupCode} (${state.pnrCode})`;
-                document.getElementById('payCodeText').textContent = payment.paymentCode;
-                document.getElementById('payAmountText').textContent = formatVND(rtRes.combinedTotalPrice);
-
-                document.getElementById('paymentSection').classList.remove('hidden');
-                updateStepper(4);
-                notify(`Đã tạo hồ sơ khứ hồi ${rtRes.bookingGroupCode}! Vui lòng hoàn tất thanh toán.`, 'success');
-                document.getElementById('paymentSection').scrollIntoView({ behavior: 'smooth' });
+                notify(
+                    `Đã tạo hồ sơ khứ hồi ${rtRes.bookingGroupCode}! Vui lòng hoàn tất thanh toán.`,
+                    'success'
+                );
             } catch (err) {
                 notify(err.message, 'error');
             }
@@ -1338,22 +1493,23 @@ async function createBooking(btnEl) {
                 voucherCode
             }, true);
 
-            const payment = await api('/payments', 'POST', { bookingId: booking.id }, true);
+            const pending = savePendingPayment(
+                {
+                    bookingId: booking.id
+                },
+                {
+                    bookingId: booking.id,
+                    pnrCode: booking.pnrCode,
+                    amount: booking.totalPrice
+                }
+            );
 
-            state.bookingId = booking.id;
-            state.bookingGroupCode = null;
-            state.pnrCode = booking.pnrCode;
-            state.paymentCode = payment.paymentCode;
-            state.checkoutUrl = payment.checkoutUrl;
+            await submitPendingPayment(pending);
 
-            document.getElementById('payPnrText').textContent = booking.pnrCode || 'N/A';
-            document.getElementById('payCodeText').textContent = payment.paymentCode;
-            document.getElementById('payAmountText').textContent = formatVND(booking.totalPrice);
-
-            document.getElementById('paymentSection').classList.remove('hidden');
-            updateStepper(4);
-            notify(`Đã tạo hồ sơ đặt chỗ ${booking.pnrCode}! Vui lòng hoàn tất thanh toán.`, 'success');
-            document.getElementById('paymentSection').scrollIntoView({ behavior: 'smooth' });
+            notify(
+                `Đã tạo hồ sơ đặt chỗ ${booking.pnrCode}! Vui lòng hoàn tất thanh toán.`,
+                'success'
+            );
         } catch (err) {
             notify(err.message, 'error');
         }
