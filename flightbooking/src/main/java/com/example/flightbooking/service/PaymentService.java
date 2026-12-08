@@ -10,13 +10,13 @@ import com.example.flightbooking.repository.PaymentIdempotencyRecordRepository;
 import com.example.flightbooking.repository.PaymentRepository;
 import com.example.flightbooking.repository.TransactionRepository;
 import com.example.flightbooking.repository.UserRepository;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -35,6 +35,7 @@ public class PaymentService {
     private final TransactionRepository transactionRepository;
     private final BookingService bookingService;
     private final VnPayService vnPayService;
+    private final SkyPayGatewayService skyPayGatewayService;
     private final UserRepository userRepository;
     private final PaymentIdempotencyRecordRepository idempotencyRecordRepository;
     private final JsonMapper objectMapper;
@@ -45,6 +46,7 @@ public class PaymentService {
             TransactionRepository transactionRepository,
             BookingService bookingService,
             VnPayService vnPayService,
+            SkyPayGatewayService skyPayGatewayService,
             UserRepository userRepository,
             PaymentIdempotencyRecordRepository idempotencyRecordRepository,
             JsonMapper objectMapper
@@ -54,16 +56,12 @@ public class PaymentService {
         this.transactionRepository = transactionRepository;
         this.bookingService = bookingService;
         this.vnPayService = vnPayService;
+        this.skyPayGatewayService = skyPayGatewayService;
         this.userRepository = userRepository;
         this.idempotencyRecordRepository = idempotencyRecordRepository;
         this.objectMapper = objectMapper;
     }
 
-    /**
-     * Creates a VNPay payment once for the pair (userId, idempotencyKey).
-     * The user row lock serializes concurrent create-payment requests from
-     * the same user. The Payment and idempotency record are committed together.
-     */
     @Transactional
     public PaymentResponse createVnPayPayment(
             String userId,
@@ -87,10 +85,9 @@ public class PaymentService {
         }
 
         String normalizedKey = idempotencyKey.trim();
-        String requestHash = calculateRequestHash(request);
+        String provider = resolveProvider(request);
+        String requestHash = calculateRequestHash(request, provider);
 
-        // Lock the user row until this transaction completes. A second request
-        // from the same user waits, then sees the first request's saved record.
         userRepository.findByIdForUpdate(userUuid)
                 .orElseThrow(() -> ApiException.notFound("Không tìm thấy người dùng"));
 
@@ -109,7 +106,7 @@ public class PaymentService {
             return replayPaymentResponse(existingRecord);
         }
 
-        PaymentResponse response = createVnPayPaymentInternal(userId, request, clientIp);
+        PaymentResponse response = createPaymentInternal(userId, request, clientIp, provider);
 
         PaymentIdempotencyRecord record = new PaymentIdempotencyRecord();
         record.setUserId(userUuid);
@@ -125,14 +122,29 @@ public class PaymentService {
         return response;
     }
 
-    /** Original payment-creation business flow, now called inside the idempotent transaction. */
-    private PaymentResponse createVnPayPaymentInternal(
+    private String resolveProvider(CreatePaymentRequest request) {
+        if (request != null && request.getProvider() != null
+                && "VNPAY".equalsIgnoreCase(request.getProvider().trim())) {
+            return "VNPAY";
+        }
+        return "SKYPAY";
+    }
+
+    private String buildCheckoutUrl(Payment payment, String clientIp, String provider) {
+        if ("VNPAY".equals(provider)) {
+            return vnPayService.createPaymentUrl(payment, clientIp);
+        }
+        return skyPayGatewayService.createCheckoutUrl(payment);
+    }
+
+    private PaymentResponse createPaymentInternal(
             String userId,
             CreatePaymentRequest request,
-            String clientIp
+            String clientIp,
+            String provider
     ) {
         if (request.getBookingGroupCode() != null && !request.getBookingGroupCode().isBlank()) {
-            return createGroupPayment(userId, request.getBookingGroupCode().trim(), clientIp);
+            return createGroupPayment(userId, request.getBookingGroupCode().trim(), clientIp, provider);
         }
 
         if (request.getBookingId() == null || request.getBookingId().isBlank()) {
@@ -176,7 +188,10 @@ public class PaymentService {
                 throw ApiException.badRequest("Giao dịch đã hết hạn");
             }
 
-            String checkoutUrl = vnPayService.createPaymentUrl(existingPayment, clientIp);
+            existingPayment.setProvider(provider);
+            paymentRepository.save(existingPayment);
+
+            String checkoutUrl = buildCheckoutUrl(existingPayment, clientIp, provider);
             return new PaymentResponse(existingPayment, checkoutUrl);
         }
 
@@ -192,20 +207,20 @@ public class PaymentService {
 
         Payment payment = new Payment();
         payment.setBooking(booking);
-        payment.setProvider("VNPAY");
+        payment.setProvider(provider);
         payment.setAmount(booking.getTotalPrice());
         payment.setPaymentCode(generatePaymentCode());
         payment.setExpiresAt(expiresAt);
         paymentRepository.save(payment);
 
-        saveTransactionLog(booking, payment.getAmount(), "VNPAY", TransactionStatus.INIT, null,
-                "Khởi tạo thanh toán VNPay: " + payment.getPaymentCode());
+        saveTransactionLog(booking, payment.getAmount(), provider, TransactionStatus.INIT, null,
+                "Khởi tạo thanh toán " + provider + ": " + payment.getPaymentCode());
 
-        String checkoutUrl = vnPayService.createPaymentUrl(payment, clientIp);
+        String checkoutUrl = buildCheckoutUrl(payment, clientIp, provider);
         return new PaymentResponse(payment, checkoutUrl);
     }
 
-    private PaymentResponse createGroupPayment(String userId, String groupCode, String clientIp) {
+    private PaymentResponse createGroupPayment(String userId, String groupCode, String clientIp, String provider) {
         List<Booking> legs = bookingRepository.findByBookingGroupCodeOrderByCreatedAtAsc(groupCode);
         if (legs.isEmpty()) {
             throw ApiException.notFound("Không tìm thấy hồ sơ khứ hồi: " + groupCode);
@@ -220,7 +235,9 @@ public class PaymentService {
             if (existing.getStatus() == PaymentStatus.PAID) {
                 return new PaymentResponse(existing);
             }
-            String checkoutUrl = vnPayService.createPaymentUrl(existing, clientIp);
+            existing.setProvider(provider);
+            paymentRepository.save(existing);
+            String checkoutUrl = buildCheckoutUrl(existing, clientIp, provider);
             return new PaymentResponse(existing, checkoutUrl);
         }
 
@@ -238,24 +255,170 @@ public class PaymentService {
         Payment payment = new Payment();
         payment.setBooking(primary);
         payment.setBookingGroupCode(groupCode);
-        payment.setProvider("VNPAY");
+        payment.setProvider(provider);
         payment.setAmount(totalGroupAmount);
         payment.setPaymentCode(generatePaymentCode());
         payment.setExpiresAt(earliestExpiry);
         paymentRepository.save(payment);
 
-        saveTransactionLog(primary, totalGroupAmount, "VNPAY", TransactionStatus.INIT, null,
-                "Khởi tạo thanh toán vé khứ hồi nhóm: " + groupCode);
+        saveTransactionLog(primary, totalGroupAmount, provider, TransactionStatus.INIT, null,
+                "Khởi tạo thanh toán vé khứ hồi nhóm (" + provider + "): " + groupCode);
 
-        String checkoutUrl = vnPayService.createPaymentUrl(payment, clientIp);
+        String checkoutUrl = buildCheckoutUrl(payment, clientIp, provider);
         return new PaymentResponse(payment, checkoutUrl);
     }
 
     /**
-     * Reuses the original payment for a repeated key. For a still-pending payment,
-     * it returns the exact checkout URL saved for the first request. If payment
-     * state has since changed, it returns the current persisted payment state.
+     * Xử lý xác nhận thanh toán từ giao diện SkyPay Gateway (Test / Giả lập)
      */
+    @Transactional
+    public Map<String, String> processSkyPayCallback(Map<String, String> payload) {
+        String paymentCode = payload.get("txnRef");
+        String bankCode = payload.getOrDefault("bankCode", "VIETQR");
+        String statusCode = payload.getOrDefault("status", "00");
+
+        if (paymentCode == null || paymentCode.isBlank()) {
+            throw ApiException.badRequest("Thiếu mã giao dịch txnRef");
+        }
+
+        Payment payment = paymentRepository.findByPaymentCodeForUpdate(paymentCode)
+                .orElseThrow(() -> ApiException.notFound("Không tìm thấy giao dịch: " + paymentCode));
+
+        if (payment.getStatus() == PaymentStatus.PAID) {
+            String existingTxnNo = payment.getGatewayTransactionId() != null
+                    ? payment.getGatewayTransactionId()
+                    : "SKY" + System.currentTimeMillis();
+            return buildSkyPayResult(payment, existingTxnNo, bankCode, "00");
+        }
+
+        String gatewayTxnNo = "SKY" + System.currentTimeMillis();
+
+        if (!"00".equals(statusCode)) {
+            payment.setStatus(PaymentStatus.FAILED);
+            payment.setGatewayTransactionId(gatewayTxnNo);
+            paymentRepository.save(payment);
+
+            saveTransactionLog(payment.getBooking(), payment.getAmount(), "SKYPAY",
+                    TransactionStatus.FAILED, gatewayTxnNo,
+                    "Khách hàng hủy giao dịch trên SkyPay (" + bankCode + ")");
+
+            return buildSkyPayResult(payment, gatewayTxnNo, bankCode, statusCode);
+        }
+
+        if (payment.getExpiresAt().isBefore(Instant.now())) {
+            payment.setStatus(PaymentStatus.EXPIRED);
+            paymentRepository.save(payment);
+            throw ApiException.badRequest("Giao dịch đã hết hạn giữ ghế");
+        }
+
+        if (!canAttemptBookingConfirmation(payment)) {
+            markPaymentRefundRequired(payment, gatewayTxnNo,
+                    "Booking không còn ở trạng thái chờ xác nhận", payload);
+            return buildSkyPayResult(payment, gatewayTxnNo, bankCode, "99");
+        }
+
+        try {
+            if (payment.getBookingGroupCode() != null && !payment.getBookingGroupCode().isBlank()) {
+                bookingService.confirmBookingGroup(payment.getBookingGroupCode());
+            } else {
+                bookingService.confirmBooking(payment.getBooking().getId());
+            }
+
+            payment.setStatus(PaymentStatus.PAID);
+            payment.setPaidAt(Instant.now());
+            payment.setGatewayTransactionId(gatewayTxnNo);
+            paymentRepository.save(payment);
+
+            saveTransactionLog(payment.getBooking(), payment.getAmount(), "SKYPAY",
+                    TransactionStatus.SUCCESS, gatewayTxnNo,
+                    "Thanh toán SkyPay thành công qua ngân hàng " + bankCode);
+
+            return buildSkyPayResult(payment, gatewayTxnNo, bankCode, "00");
+        } catch (SeatUnavailableAfterPaymentException ex) {
+            markPaymentRefundRequired(payment, gatewayTxnNo, ex.getMessage(), payload);
+            return buildSkyPayResult(payment, gatewayTxnNo, bankCode, "99");
+        }
+    }
+
+    /**
+     * Xử lý tự động khi nhận được biến động số dư thật từ Webhook ngân hàng (SePay / Casso)
+     */
+    @Transactional
+    public void confirmRealBankTransfer(
+            String paymentCode,
+            long receivedAmount,
+            String bankGateway,
+            String bankTxnId,
+            String rawPayload
+    ) {
+        Payment payment = paymentRepository.findByPaymentCodeForUpdate(paymentCode)
+                .orElse(null);
+
+        if (payment == null) {
+            log.warn("Webhook nhận được mã giao dịch không tồn tại: {}", paymentCode);
+            return;
+        }
+
+        if (payment.getStatus() == PaymentStatus.PAID
+                || payment.getStatus() == PaymentStatus.REFUND_REQUIRED
+                || payment.getStatus() == PaymentStatus.REFUNDED) {
+            return;
+        }
+
+        long expectedAmount = payment.getAmount().longValue();
+
+        if (receivedAmount < expectedAmount) {
+            log.warn("Chuyển khoản thiếu tiền cho đơn {}: nhận {} / yêu cầu {}",
+                    paymentCode, receivedAmount, expectedAmount);
+            saveTransactionLog(payment.getBooking(), BigDecimal.valueOf(receivedAmount), bankGateway,
+                    TransactionStatus.FAILED, bankTxnId,
+                    "Chuyển thiếu tiền: Nhận " + receivedAmount + " / Yêu cầu " + expectedAmount + " | " + rawPayload);
+            return;
+        }
+
+        if (!canAttemptBookingConfirmation(payment)) {
+            markPaymentRefundRequired(payment, bankTxnId,
+                    "Booking đã hết hạn hoặc bị hủy khi tiền về tài khoản",
+                    Map.of("raw", rawPayload));
+            return;
+        }
+
+        try {
+            if (payment.getBookingGroupCode() != null && !payment.getBookingGroupCode().isBlank()) {
+                bookingService.confirmBookingGroup(payment.getBookingGroupCode());
+            } else {
+                bookingService.confirmBooking(payment.getBooking().getId());
+            }
+
+            payment.setStatus(PaymentStatus.PAID);
+            payment.setPaidAt(Instant.now());
+            payment.setGatewayTransactionId(bankTxnId);
+            paymentRepository.save(payment);
+
+            saveTransactionLog(payment.getBooking(), BigDecimal.valueOf(receivedAmount), bankGateway,
+                    TransactionStatus.SUCCESS, bankTxnId,
+                    "Nhận tiền tự động qua ngân hàng " + bankGateway + " | " + rawPayload);
+
+            log.info("Đã tự động xác nhận thanh toán thành công cho đơn {} qua {}", paymentCode, bankGateway);
+        } catch (SeatUnavailableAfterPaymentException ex) {
+            markPaymentRefundRequired(payment, bankTxnId, ex.getMessage(), Map.of("raw", rawPayload));
+        }
+    }
+
+    private Map<String, String> buildSkyPayResult(Payment payment, String gatewayTxnNo, String bankCode, String responseCode) {
+        Map<String, String> result = new LinkedHashMap<>();
+        result.put("merchantId", skyPayGatewayService.getMerchantId());
+        result.put("txnRef", payment.getPaymentCode());
+        result.put("gatewayTxnNo", gatewayTxnNo);
+        result.put("amount", payment.getAmount().toBigInteger().toString());
+        result.put("bankCode", bankCode);
+        result.put("responseCode", responseCode);
+        result.put("paymentStatus", payment.getStatus().name());
+        result.put("bookingStatus", payment.getBooking().getStatus().name());
+        result.put("paidAt", payment.getPaidAt() != null ? payment.getPaidAt().toString() : "");
+        return result;
+    }
+
     private PaymentResponse replayPaymentResponse(PaymentIdempotencyRecord record) {
         try {
             JsonNode savedResponse = objectMapper.readTree(record.getResponseJson());
@@ -291,16 +454,13 @@ public class PaymentService {
                 return new PaymentResponse(payment, checkoutUrlNode.asText());
             }
 
-            // A later IPN may have changed the payment to PAID/FAILED/etc.
-            // Never return an old checkout link once the payment is no longer pending.
             return new PaymentResponse(payment);
-
         } catch (JacksonException | IllegalArgumentException ex) {
             throw new IllegalStateException("Không thể khôi phục phản hồi Idempotency", ex);
         }
     }
 
-    private String calculateRequestHash(CreatePaymentRequest request) {
+    private String calculateRequestHash(CreatePaymentRequest request, String provider) {
         if (request == null) {
             throw ApiException.badRequest("Thiếu dữ liệu thanh toán");
         }
@@ -311,9 +471,7 @@ public class PaymentService {
             throw ApiException.badRequest("Thiếu bookingId hoặc bookingGroupCode");
         }
 
-        // Include both request selectors so any meaningful body change with the
-        // same key is rejected, even if one selector would otherwise take priority.
-        String canonicalRequest = "provider=VNPAY\n"
+        String canonicalRequest = "provider=" + provider + "\n"
                 + "bookingId=" + bookingId + "\n"
                 + "bookingGroupCode=" + bookingGroupCode;
 
@@ -372,7 +530,6 @@ public class PaymentService {
 
     @Transactional
     public Map<String, String> processVnPayIpn(Map<String, String> parameters) {
-        // 1. Xác thực chữ ký trước khi xử lý dữ liệu.
         if (!vnPayService.isValidSignature(parameters)) {
             return ipnResponse("97", "Invalid Checksum");
         }
@@ -390,7 +547,6 @@ public class PaymentService {
             return ipnResponse("99", "Missing payment data");
         }
 
-        // 2. Khóa Payment để tránh hai IPN cùng xử lý một giao dịch.
         Payment payment = paymentRepository
                 .findByPaymentCodeForUpdate(paymentCode)
                 .orElse(null);
@@ -399,7 +555,6 @@ public class PaymentService {
             return ipnResponse("01", "Order Not Found");
         }
 
-        // 3. Kiểm tra số tiền.
         String expectedAmount = payment.getAmount()
                 .movePointRight(2)
                 .toBigIntegerExact()
@@ -409,19 +564,14 @@ public class PaymentService {
             return ipnResponse("04", "Invalid amount");
         }
 
-        boolean paymentSucceeded =
-                "00".equals(responseCode)
-                        && "00".equals(transactionStatus);
+        boolean paymentSucceeded = "00".equals(responseCode) && "00".equals(transactionStatus);
 
-        // 4. Những trạng thái đã xử lý xong không được chạy lại.
         if (payment.getStatus() == PaymentStatus.PAID
                 || payment.getStatus() == PaymentStatus.REFUND_REQUIRED
                 || payment.getStatus() == PaymentStatus.REFUNDED) {
             return ipnResponse("02", "Order already confirmed");
         }
 
-        // FAILED và EXPIRED chỉ được xử lý tiếp nếu VNPay báo đã thu tiền.
-        // Trường hợp callback thất bại gửi lặp thì trả về 02.
         if (payment.getStatus() != PaymentStatus.PENDING
                 && !(paymentSucceeded
                 && (payment.getStatus() == PaymentStatus.FAILED
@@ -429,28 +579,19 @@ public class PaymentService {
             return ipnResponse("02", "Order already confirmed");
         }
 
-        // 5. Giao dịch thất bại.
         if (!paymentSucceeded) {
             if (transactionNumber != null && !transactionNumber.isBlank()) {
                 payment.setGatewayTransactionId(transactionNumber);
             }
-
             payment.setStatus(PaymentStatus.FAILED);
             paymentRepository.save(payment);
 
-            saveTransactionLog(
-                    payment.getBooking(),
-                    payment.getAmount(),
-                    "VNPAY",
-                    TransactionStatus.FAILED,
-                    transactionNumber,
-                    parameters.toString()
-            );
+            saveTransactionLog(payment.getBooking(), payment.getAmount(), "VNPAY",
+                    TransactionStatus.FAILED, transactionNumber, parameters.toString());
 
             return ipnResponse("00", "Confirm Success");
         }
 
-        // 6. Giao dịch thành công nhưng thiếu mã giao dịch VNPay.
         if (transactionNumber == null || transactionNumber.isBlank()) {
             return ipnResponse("99", "Missing payment data");
         }
@@ -458,67 +599,27 @@ public class PaymentService {
         payment.setGatewayTransactionId(transactionNumber);
         payment.setPaidAt(Instant.now());
 
-        // 7. Kiểm tra Booking còn có thể được xác nhận không.
         if (!canAttemptBookingConfirmation(payment)) {
-            String reason =
-                    "Booking đã bị hủy hoặc không còn ở trạng thái có thể xác nhận";
-
-            log.error(
-                    "CẢNH BÁO HOÀN TIỀN: Payment {} đã thanh toán nhưng {}",
-                    paymentCode,
-                    reason
-            );
-
-            markPaymentRefundRequired(
-                    payment,
-                    transactionNumber,
-                    reason,
-                    parameters
-            );
-
+            markPaymentRefundRequired(payment, transactionNumber,
+                    "Booking đã bị hủy hoặc không còn ở trạng thái có thể xác nhận", parameters);
             return ipnResponse("00", "Confirm Success");
         }
 
-        // 8. Thực hiện xác nhận Booking.
         try {
-            if (payment.getBookingGroupCode() != null
-                    && !payment.getBookingGroupCode().isBlank()) {
-
-                bookingService.confirmBookingGroup(
-                        payment.getBookingGroupCode()
-                );
-
+            if (payment.getBookingGroupCode() != null && !payment.getBookingGroupCode().isBlank()) {
+                bookingService.confirmBookingGroup(payment.getBookingGroupCode());
             } else {
-                bookingService.confirmBooking(
-                        payment.getBooking().getId()
-                );
+                bookingService.confirmBooking(payment.getBooking().getId());
             }
 
             payment.setStatus(PaymentStatus.PAID);
             paymentRepository.save(payment);
 
-            saveTransactionLog(
-                    payment.getBooking(),
-                    payment.getAmount(),
-                    "VNPAY",
-                    TransactionStatus.SUCCESS,
-                    transactionNumber,
-                    parameters.toString()
-            );
+            saveTransactionLog(payment.getBooking(), payment.getAmount(), "VNPAY",
+                    TransactionStatus.SUCCESS, transactionNumber, parameters.toString());
 
         } catch (SeatUnavailableAfterPaymentException ex) {
-            log.error(
-                    "CẢNH BÁO HOÀN TIỀN: Payment {} đã thanh toán thành công nhưng không thể xác nhận ghế: {}",
-                    paymentCode,
-                    ex.getMessage()
-            );
-
-            markPaymentRefundRequired(
-                    payment,
-                    transactionNumber,
-                    ex.getMessage(),
-                    parameters
-            );
+            markPaymentRefundRequired(payment, transactionNumber, ex.getMessage(), parameters);
         }
 
         return ipnResponse("00", "Confirm Success");
@@ -526,12 +627,10 @@ public class PaymentService {
 
     private boolean canAttemptBookingConfirmation(Payment payment) {
         List<Booking> bookings;
-
         String groupCode = payment.getBookingGroupCode();
 
         if (groupCode != null && !groupCode.isBlank()) {
-            bookings = bookingRepository
-                    .findByBookingGroupCodeOrderByCreatedAtAsc(groupCode);
+            bookings = bookingRepository.findByBookingGroupCodeOrderByCreatedAtAsc(groupCode);
         } else {
             bookings = List.of(payment.getBooking());
         }
@@ -556,23 +655,13 @@ public class PaymentService {
         payment.setGatewayTransactionId(transactionNumber);
         payment.setPaidAt(Instant.now());
         payment.setStatus(PaymentStatus.REFUND_REQUIRED);
-
         paymentRepository.save(payment);
 
-        // Hủy toàn bộ Booking liên quan và giải phóng ghế phù hợp.
-        bookingService.cancelBookingsForPaymentRefund(
-                payment.getBooking().getId()
-        );
+        bookingService.cancelBookingsForPaymentRefund(payment.getBooking().getId());
 
-        saveTransactionLog(
-                payment.getBooking(),
-                payment.getAmount(),
-                "VNPAY",
-                TransactionStatus.REFUND,
-                transactionNumber,
-                "REFUND_REQUIRED: " + reason
-                        + " | Raw: " + parameters
-        );
+        saveTransactionLog(payment.getBooking(), payment.getAmount(), "VNPAY",
+                TransactionStatus.REFUND, transactionNumber,
+                "REFUND_REQUIRED: " + reason + " | Raw: " + parameters);
     }
 
     private void saveTransactionLog(Booking booking, BigDecimal amount, String method,
@@ -606,7 +695,6 @@ public class PaymentService {
     public PaymentResponse getVnPayPaymentStatus(String paymentCode) {
         Payment payment = paymentRepository.findByPaymentCode(paymentCode)
                 .orElseThrow(() -> ApiException.notFound("Không tìm thấy giao dịch"));
-
         return new PaymentResponse(payment);
     }
 }

@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cổng Thanh Toán SkyPay - VietQR Gateway</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #f1f5f9;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+            color: #1e293b;
+        }
+        .card {
+            background: #ffffff;
+            width: 100%;
+            max-width: 480px;
+            border-radius: 16px;
+            box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+            overflow: hidden;
+        }
+        .header {
+            background: linear-gradient(135deg, #0284c7, #1d4ed8);
+            color: #ffffff;
+            padding: 22px 24px;
+            text-align: center;
+        }
+        .header h2 {
+            margin: 0;
+            font-size: 20px;
+            letter-spacing: 0.5px;
+        }
+        .header p {
+            margin: 6px 0 0;
+            font-size: 13px;
+            opacity: 0.9;
+        }
+        .timer-bar {
+            background: #eff6ff;
+            color: #1d4ed8;
+            text-align: center;
+            padding: 8px 16px;
+            font-size: 13px;
+            font-weight: 600;
+            border-bottom: 1px solid #dbeafe;
+        }
+        .timer-bar.expired {
+            background: #fef2f2;
+            color: #dc2626;
+            border-bottom-color: #fee2e2;
+        }
+        .body { padding: 24px; }
+        .row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 9px 0;
+            border-bottom: 1px dashed #e2e8f0;
+            font-size: 14px;
+        }
+        .row span:first-child { color: #64748b; }
+        .amount {
+            font-size: 20px;
+            font-weight: 700;
+            color: #0284c7;
+        }
+        .qr-section {
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            padding: 16px;
+            text-align: center;
+            margin: 18px 0;
+        }
+        .qr-section img {
+            width: 215px;
+            height: 215px;
+            border-radius: 8px;
+            background: #ffffff;
+            padding: 6px;
+            border: 1px solid #cbd5e1;
+        }
+        .bank-info {
+            margin-top: 14px;
+            font-size: 13px;
+            text-align: left;
+            background: #ffffff;
+            padding: 12px 14px;
+            border-radius: 8px;
+            border: 1px solid #e2e8f0;
+        }
+        .bank-info-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 7px;
+        }
+        .bank-info-row:last-child { margin-bottom: 0; }
+        .copy-btn {
+            background: #f1f5f9;
+            border: 1px solid #cbd5e1;
+            border-radius: 4px;
+            padding: 2px 8px;
+            font-size: 11px;
+            cursor: pointer;
+            color: #334155;
+            margin-left: 6px;
+        }
+        .copy-btn:hover { background: #e2e8f0; }
+        .qr-note {
+            font-size: 12px;
+            color: #64748b;
+            margin-top: 10px;
+            line-height: 1.4;
+        }
+        .sim-box {
+            border-top: 1px solid #e2e8f0;
+            padding-top: 16px;
+            margin-top: 16px;
+        }
+        .sim-title {
+            font-size: 12px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            color: #64748b;
+            font-weight: 700;
+            margin-bottom: 10px;
+        }
+        select {
+            width: 100%;
+            padding: 10px 12px;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            font-size: 14px;
+            margin-bottom: 12px;
+            outline: none;
+            background: #fff;
+        }
+        .btn {
+            width: 100%;
+            padding: 13px;
+            border: none;
+            border-radius: 8px;
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+        .btn-confirm {
+            background: #16a34a;
+            color: #ffffff;
+            margin-bottom: 10px;
+        }
+        .btn-confirm:hover { background: #15803d; }
+        .btn-confirm:disabled {
+            background: #86efac;
+            cursor: not-allowed;
+        }
+        .btn-cancel {
+            background: #e2e8f0;
+            color: #475569;
+        }
+        .btn-cancel:hover { background: #cbd5e1; }
+    </style>
+</head>
+<body>
+<div class="card">
+    <div class="header">
+        <h2>SKYPAY PAYMENT GATEWAY</h2>
+        <p>Thanh toán vé máy bay trực tuyến qua VietQR</p>
+    </div>
+
+    <div id="timerBar" class="timer-bar">
+        Thời gian giữ chỗ còn lại: <span id="countdown">15:00</span>
+    </div>
+
+    <div class="body">
+        <div class="row">
+            <span>Mã đơn giao dịch:</span>
+            <strong id="txnRef">-</strong>
+        </div>
+        <div class="row">
+            <span>Nội dung thanh toán:</span>
+            <span id="orderInfo">-</span>
+        </div>
+        <div class="row">
+            <span>Tổng số tiền:</span>
+            <span class="amount" id="amountText">0 VND</span>
+        </div>
+
+        <div class="qr-section">
+            <img id="qrImage" src="" alt="Mã QR VietQR">
+
+            <div class="bank-info">
+                <div class="bank-info-row">
+                    <span>Ngân hàng thụ hưởng:</span>
+                    <strong id="displayBank">-</strong>
+                </div>
+                <div class="bank-info-row">
+                    <span>Số tài khoản:</span>
+                    <div>
+                        <strong id="displayAccNo">-</strong>
+                        <button type="button" class="copy-btn" onclick="copyText('displayAccNo')">Copy</button>
+                    </div>
+                </div>
+                <div class="bank-info-row">
+                    <span>Chủ tài khoản:</span>
+                    <strong id="displayAccName">-</strong>
+                </div>
+                <div class="bank-info-row">
+                    <span>Nội dung chuyển khoản:</span>
+                    <div>
+                        <strong id="displayAddInfo" style="color: #dc2626;">-</strong>
+                        <button type="button" class="copy-btn" onclick="copyText('displayAddInfo')">Copy</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="qr-note">
+                Quét mã QR bằng ứng dụng Ngân hàng trên điện thoại để tự động điền đúng số tiền và nội dung chuyển khoản.
+            </div>
+        </div>
+
+        <div class="sim-box">
+            <div class="sim-title">Bảng điều khiển xác nhận (Môi trường Test / Giả lập)</div>
+            <select id="bankSelect">
+                <option value="MB">Ngân hàng Quân Đội (MB Bank)</option>
+                <option value="VCB">Vietcombank (VCB)</option>
+                <option value="TCB">Techcombank (TCB)</option>
+                <option value="BIDV">BIDV</option>
+                <option value="ACB">Ngân hàng Á Châu (ACB)</option>
+                <option value="NCB">Ngân hàng Quốc Dân (NCB)</option>
+            </select>
+
+            <button id="btnPay" class="btn btn-confirm" onclick="handlePayment('00')">
+                Xác nhận Thanh toán Thành công
+            </button>
+            <button id="btnCancel" class="btn btn-cancel" onclick="handlePayment('24')">
+                Hủy giao dịch
+            </button>
+        </div>
+    </div>
+</div>
+
+<script>
+    const params = new URLSearchParams(window.location.search);
+    const merchantId = params.get("merchantId") || "SKYBOOKING01";
+    const txnRef = params.get("txnRef") || "";
+    const amount = params.get("amount") || "0";
+    const orderInfo = params.get("orderInfo") || ("Thanh toan ve may bay " + txnRef);
+    const expireDateStr = params.get("expireDate") || "";
+
+    // Thông tin ngân hàng thụ hưởng thật truyền từ SkyPayGatewayService
+    const bankBin = params.get("bankBin") || "MB";
+    const accountNo = params.get("accountNo") || "0987654321";
+    const accountName = params.get("accountName") || "SKYBOOKING";
+
+    document.getElementById("txnRef").textContent = txnRef || "-";
+    document.getElementById("orderInfo").textContent = orderInfo;
+    document.getElementById("amountText").textContent = Number(amount).toLocaleString("vi-VN") + " VND";
+
+    document.getElementById("displayBank").textContent = bankBin;
+    document.getElementById("displayAccNo").textContent = accountNo;
+    document.getElementById("displayAccName").textContent = accountName;
+    document.getElementById("displayAddInfo").textContent = txnRef;
+
+    // Tạo ảnh mã QR VietQR chuẩn theo ngân hàng thụ hưởng thật
+    document.getElementById("qrImage").src =
+        `https://img.vietqr.io/image/${encodeURIComponent(bankBin)}-${encodeURIComponent(accountNo)}-compact2.png` +
+        `?amount=${encodeURIComponent(amount)}&addInfo=${encodeURIComponent(txnRef)}&accountName=${encodeURIComponent(accountName)}`;
+
+    function copyText(elementId) {
+        const text = document.getElementById(elementId).textContent;
+        navigator.clipboard.writeText(text).then(() => {
+            alert("Đã sao chép: " + text);
+        });
+    }
+
+    // Đồng hồ đếm ngược thời gian giữ ghế (parse từ yyyyMMddHHmmss)
+    function startCountdown() {
+        let expireTime = Date.now() + 15 * 60 * 1000;
+        if (expireDateStr.length === 14) {
+            const y = Number(expireDateStr.slice(0, 4));
+            const m = Number(expireDateStr.slice(4, 6)) - 1;
+            const d = Number(expireDateStr.slice(6, 8));
+            const hh = Number(expireDateStr.slice(8, 10));
+            const mm = Number(expireDateStr.slice(10, 12));
+            const ss = Number(expireDateStr.slice(12, 14));
+            expireTime = new Date(y, m, d, hh, mm, ss).getTime();
+        }
+
+        const interval = setInterval(() => {
+            const diff = expireTime - Date.now();
+            if (diff <= 0) {
+                clearInterval(interval);
+                const timerBar = document.getElementById("timerBar");
+                timerBar.classList.add("expired");
+                timerBar.textContent = "Đã hết thời gian giữ ghế cho giao dịch này!";
+                document.getElementById("btnPay").disabled = true;
+                return;
+            }
+            const minutes = Math.floor(diff / 60000);
+            const seconds = Math.floor((diff % 60000) / 1000);
+            document.getElementById("countdown").textContent =
+                String(minutes).padStart(2, "0") + ":" + String(seconds).padStart(2, "0");
+        }, 1000);
+    }
+
+    // Tự động kiểm tra trạng thái mỗi 3 giây (hỗ trợ khi test giả lập webhook qua API/PowerShell)
+    function startStatusPolling() {
+        if (!txnRef) return;
+        const poll = setInterval(async () => {
+            try {
+                const res = await fetch(`/payments/vnpay/status/${encodeURIComponent(txnRef)}`);
+                if (!res.ok) return;
+                const data = await res.json();
+                if (data.status === "PAID") {
+                    clearInterval(poll);
+                    redirectToResult({
+                        merchantId: merchantId,
+                        txnRef: txnRef,
+                        gatewayTxnNo: data.gatewayTransactionId || ("SKY" + Date.now()),
+                        amount: amount,
+                        bankCode: bankBin,
+                        responseCode: "00",
+                        paymentStatus: "PAID",
+                        bookingStatus: data.bookingStatus || "CONFIRMED"
+                    });
+                }
+            } catch (_) {}
+        }, 3000);
+    }
+
+    function redirectToResult(result) {
+        const returnQuery = new URLSearchParams({
+            vnp_TmnCode: result.merchantId || merchantId,
+            vnp_TxnRef: result.txnRef || txnRef,
+            vnp_TransactionNo: result.gatewayTxnNo || "",
+            vnp_Amount: Number(result.amount || amount) * 100,
+            vnp_BankCode: result.bankCode || bankBin,
+            vnp_ResponseCode: result.responseCode || "00",
+            vnp_OrderInfo: orderInfo,
+            paymentStatus: result.paymentStatus || "PAID",
+            bookingStatus: result.bookingStatus || "CONFIRMED"
+        }).toString();
+
+        window.location.href = `/payment-result.html?${returnQuery}`;
+    }
+
+    async function handlePayment(status) {
+        if (!txnRef) {
+            alert("Thiếu mã giao dịch txnRef trên đường dẫn!");
+            return;
+        }
+
+        const btnPay = document.getElementById("btnPay");
+        const btnCancel = document.getElementById("btnCancel");
+        btnPay.disabled = true;
+        btnCancel.disabled = true;
+        btnPay.textContent = "Đang xử lý giao dịch...";
+
+        const bankCode = document.getElementById("bankSelect").value;
+
+        try {
+            const response = await fetch("/payments/skypay/callback", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ txnRef, amount, bankCode, status })
+            });
+
+            const result = await response.json();
+            if (!response.ok) {
+                alert(result.message || "Có lỗi xảy ra khi xác nhận thanh toán");
+                btnPay.disabled = false;
+                btnCancel.disabled = false;
+                btnPay.textContent = "Xác nhận Thanh toán Thành công";
+                return;
+            }
+
+            redirectToResult(result);
+        } catch (err) {
+            alert("Lỗi kết nối máy chủ: " + err.message);
+            btnPay.disabled = false;
+            btnCancel.disabled = false;
+            btnPay.textContent = "Xác nhận Thanh toán Thành công";
+        }
+    }
+
+    startCountdown();
+    startStatusPolling();
+</script>
+</body>
+</html>
